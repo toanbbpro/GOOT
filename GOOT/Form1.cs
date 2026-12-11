@@ -1,4 +1,4 @@
-﻿using Microsoft.Win32;
+using GOOT.Services;
 using System;
 using System.Diagnostics;
 using System.Drawing;
@@ -9,10 +9,19 @@ namespace GOOT
 {
     public partial class Form1 : Form
     {
+        private static readonly string Version = Application.ProductVersion.Split('+')[0];
+
+        private static readonly string[] ActionsEn = { "Shutdown", "Restart", "Sleep", "Hibernate", "Lock", "Log Off" };
+        private static readonly string[] ActionsVn = { "Tắt máy", "Khởi động lại", "Ngủ", "Ngủ đông", "Khóa máy", "Đăng xuất" };
+
         // --- BIẾN GIAO DIỆN ---
         private TabControl tabControl;
         private TabPage tabCountdown, tabTime, tabProcess, tabWeekly, tabAbout;
         private Button btnLangFlag;
+
+        // Hành động nguồn
+        private Label lblAction;
+        private ComboBox cboAction;
 
         // Phần bảo mật
         private Button btnToggleSecurity;
@@ -37,7 +46,7 @@ namespace GOOT
 
         // Tab Chặn App
         private Label lblProcessHint;
-        private TextBox txtProcessName;
+        private ComboBox cboProcessName;
         private Button btnStartCountdown, btnStartTime, btnStartProcess, btnDonate;
 
         // Tab Giới thiệu
@@ -51,35 +60,40 @@ namespace GOOT
         private System.Windows.Forms.Timer clockTimer;
 
         // --- BIẾN LOGIC ---
+        private readonly AppSettings _settings;
         private DateTime _targetTime;
         private string _targetProcessName = "";
         private int _mode = 0; // 0: Idle, 1: Countdown, 2: SetTime, 3: Process, 4: Weekly
         private bool _isRunning = false;
         private bool _isEnglish = false;
+        private bool _warned = false; // Đã hiện cảnh báo 30 giây chưa
 
-        // Key Registry
-        private const string REG_PATH = @"SOFTWARE\GOOT\Settings";
-
-        // Kích thước Form
-        private readonly Size _compactSize = new Size(500, 350);
-        private readonly Size _expandedSize = new Size(500, 500);
+        // Chiều cao (logic, 96 DPI) của phần bảo mật khi mở rộng
+        private const int SecurityHeight = 150;
 
         public Form1()
         {
-            this.Text = "GOOT - Get Off On Time (v1.3.2)";
-            this.Size = _compactSize;
-            this.FormBorderStyle = FormBorderStyle.FixedSingle;
-            this.MaximizeBox = false;
-            this.StartPosition = FormStartPosition.CenterScreen;
+            _settings = SettingsService.Load();
+            _isEnglish = _settings.IsEnglish;
 
-            try { this.Icon = Properties.Resources.icon; } catch { this.Icon = SystemIcons.Application; }
+            SuspendLayout();
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Text = $"GOOT - Get Off On Time (v{Version})";
+            Size = new Size(500, 350);
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            MaximizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+
+            try { Icon = Properties.Resources.icon; } catch { Icon = SystemIcons.Application; }
 
             InitializeUI();
-            InitializeLogic();
             UpdateLanguage();
+            ApplySettings(); // Gán giá trị trước khi gắn sự kiện để không kích hoạt CheckedChanged
+            InitializeLogic();
+            ResumeLayout(false);
 
-            // Tải cấu hình cũ sau khi khởi tạo xong
-            LoadSettings();
+            ResumeWeekly();
         }
 
         private void InitializeUI()
@@ -96,23 +110,12 @@ namespace GOOT
             tabWeekly = new TabPage { BackColor = Color.White };
             tabAbout = new TabPage { BackColor = Color.White };
 
-            // --- XỬ LÝ SỰ KIỆN CHUYỂN TAB THÔNG MINH (NEW v1.3.2) ---
-            tabControl.Selecting += (s, e) => {
-                if (_isRunning)
-                {
-                    // Cho phép vào Tab About
-                    if (e.TabPage == tabAbout) return;
-
-                    // Cho phép vào Tab đang chạy chức năng hiện tại (để xem, nhưng nội dung sẽ bị disable)
-                    if (_mode == 1 && e.TabPage == tabCountdown) return;
-                    if (_mode == 2 && e.TabPage == tabTime) return;
-                    if (_mode == 3 && e.TabPage == tabProcess) return;
-                    if (_mode == 4 && e.TabPage == tabWeekly) return;
-
-                    // Còn lại thì chặn
-                    e.Cancel = true;
-                    MessageBox.Show(_isEnglish ? "Task is running. Please stop it first." : "Đang chạy tác vụ. Vui lòng hủy trước khi chuyển chức năng!", "GOOT Notification");
-                }
+            // Khi đang chạy: chỉ cho vào Tab About và Tab của chức năng đang chạy
+            tabControl.Selecting += (s, e) =>
+            {
+                if (!_isRunning || e.TabPage == tabAbout || e.TabPage == TabForMode(_mode)) return;
+                e.Cancel = true;
+                MessageBox.Show(_isEnglish ? "Task is running. Please stop it first." : "Đang chạy tác vụ. Vui lòng hủy trước khi chuyển chức năng!", "GOOT Notification");
             };
 
             // --- TÍNH TOÁN CĂN GIỮA ---
@@ -138,9 +141,9 @@ namespace GOOT
 
             // --- TAB 3: TẮT KHI MỞ APP ---
             lblProcessHint = new Label { Location = new Point(50, 25), AutoSize = true, ForeColor = Color.Gray, Font = new Font("Segoe UI", 9F, FontStyle.Italic) };
-            txtProcessName = new TextBox { Location = new Point(50, 50), Width = 380, Font = new Font("Segoe UI", 12F) };
+            cboProcessName = new ComboBox { Location = new Point(50, 50), Width = 380, Font = new Font("Segoe UI", 12F), DropDownStyle = ComboBoxStyle.DropDown };
             btnStartProcess = CreateButton("MONITOR", Color.DarkOrange, new Point(130, 100));
-            tabProcess.Controls.AddRange(new Control[] { lblProcessHint, txtProcessName, btnStartProcess });
+            tabProcess.Controls.AddRange(new Control[] { lblProcessHint, cboProcessName, btnStartProcess });
 
             // --- TAB 4: LỊCH BIỂU TUẦN ---
             chkListDays = new CheckedListBox { Location = new Point(20, 20), Width = 150, Height = 130, CheckOnClick = true, Font = new Font("Segoe UI", 9F) };
@@ -176,6 +179,9 @@ namespace GOOT
             btnToggleSecurity = new Button { Text = "Show Security Options", Location = new Point(10, 245), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Color.WhiteSmoke, FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI", 8F), Cursor = Cursors.Hand, TextAlign = ContentAlignment.MiddleCenter };
             btnToggleSecurity.FlatAppearance.BorderColor = Color.Silver;
 
+            lblAction = new Label { Location = new Point(240, 249), AutoSize = true, Font = mainFont };
+            cboAction = new ComboBox { Location = new Point(330, 245), Width = 145, DropDownStyle = ComboBoxStyle.DropDownList, Font = mainFont };
+
             grpSecurity = new GroupBox { Text = "Security", Location = new Point(10, 280), Size = new Size(465, 145), Visible = false };
             chkPassword = new CheckBox { Text = "Password", Location = new Point(20, 30), AutoSize = true };
             txtPassword = new TextBox { Location = new Point(140, 28), Width = 300, PasswordChar = '•' };
@@ -189,11 +195,15 @@ namespace GOOT
             lblStatusRight = new ToolStripStatusLabel { Text = "00:00:00", BorderSides = ToolStripStatusLabelBorderSides.Left, Padding = new Padding(10, 0, 0, 0) };
             statusStrip.Items.AddRange(new ToolStripItem[] { lblStatusLeft, lblStatusRight });
 
-            this.Controls.Add(btnLangFlag);
-            this.Controls.Add(btnToggleSecurity);
-            this.Controls.Add(grpSecurity);
-            this.Controls.Add(tabControl);
-            this.Controls.Add(statusStrip);
+            notifyIcon = new NotifyIcon { Icon = Icon, Text = "GOOT", Visible = false };
+
+            Controls.Add(btnLangFlag);
+            Controls.Add(btnToggleSecurity);
+            Controls.Add(lblAction);
+            Controls.Add(cboAction);
+            Controls.Add(grpSecurity);
+            Controls.Add(tabControl);
+            Controls.Add(statusStrip);
             btnLangFlag.BringToFront();
         }
 
@@ -209,8 +219,6 @@ namespace GOOT
             clockTimer.Tick += (s, e) => { lblStatusRight.Text = DateTime.Now.ToString("HH:mm:ss"); };
             clockTimer.Start();
 
-            CheckStartupState();
-
             // Cấu hình tuần hoàn
             MakeCyclic(numHoursCD, 99); MakeCyclic(numMinutesCD, 59); MakeCyclic(numSecondsCD, 59);
             MakeCyclic(numHoursTime, 23); MakeCyclic(numMinutesTime, 59); MakeCyclic(numSecondsTime, 59);
@@ -222,21 +230,45 @@ namespace GOOT
                     chkListDays.SetItemChecked(i, chkSelectAllDays.Checked);
             };
 
-            btnLangFlag.Click += (s, e) => { _isEnglish = !_isEnglish; UpdateLanguage(); };
-            chkStartWithWindows.CheckedChanged += (s, e) => SetStartup(chkStartWithWindows.Checked);
-
-            btnToggleSecurity.Click += (s, e) =>
+            btnLangFlag.Click += (s, e) =>
             {
-                bool isShowing = !grpSecurity.Visible;
-                grpSecurity.Visible = isShowing;
-                this.Size = isShowing ? _expandedSize : _compactSize;
-                UpdateSecurityButtonText();
+                _isEnglish = !_isEnglish;
+                UpdateLanguage();
+                SaveSettings();
             };
+            chkStartWithWindows.CheckedChanged += (s, e) => SetStartup(chkStartWithWindows.Checked);
+            chkPassword.CheckedChanged += (s, e) => SaveSettings();
+            cboAction.SelectedIndexChanged += (s, e) =>
+            {
+                if (cboAction.SelectedIndex >= 0) _settings.Action = (PowerAction)cboAction.SelectedIndex;
+            };
+
+            // Liệt kê các tiến trình đang chạy khi mở danh sách (vẫn cho phép gõ tay)
+            cboProcessName.DropDown += (s, e) =>
+            {
+                string text = cboProcessName.Text;
+                string[] names = Process.GetProcesses()
+                    .Select(p => { using (p) return p.ProcessName; })
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+                cboProcessName.Items.Clear();
+                cboProcessName.Items.AddRange(names);
+                cboProcessName.Text = text;
+            };
+
+            btnToggleSecurity.Click += (s, e) => SetSecurityVisible(!grpSecurity.Visible);
 
             btnStartCountdown.Click += (s, e) =>
             {
-                _targetTime = DateTime.Now.AddHours((int)numHoursCD.Value).AddMinutes((int)numMinutesCD.Value).AddSeconds((int)numSecondsCD.Value);
-                StartSystem(1, (_isEnglish ? "Shutdown at: " : "Tắt lúc: ") + _targetTime.ToString("HH:mm:ss"));
+                TimeSpan span = new TimeSpan((int)numHoursCD.Value, (int)numMinutesCD.Value, (int)numSecondsCD.Value);
+                if (span <= TimeSpan.Zero)
+                {
+                    MessageBox.Show(_isEnglish ? "Please set a countdown greater than 00:00:00." : "Vui lòng đặt thời gian đếm ngược lớn hơn 00:00:00.", "GOOT");
+                    return;
+                }
+                _targetTime = DateTime.Now + span;
+                StartSystem(1, AtText(_targetTime));
             };
 
             btnStartTime.Click += (s, e) =>
@@ -245,13 +277,15 @@ namespace GOOT
                 DateTime selected = new DateTime(now.Year, now.Month, now.Day, (int)numHoursTime.Value, (int)numMinutesTime.Value, (int)numSecondsTime.Value);
                 if (selected < now) selected = selected.AddDays(1);
                 _targetTime = selected;
-                StartSystem(2, (_isEnglish ? "Shutdown at: " : "Tắt lúc: ") + _targetTime.ToString("HH:mm:ss"));
+                StartSystem(2, AtText(_targetTime));
             };
 
             btnStartProcess.Click += (s, e) =>
             {
-                if (string.IsNullOrWhiteSpace(txtProcessName.Text)) return;
-                _targetProcessName = txtProcessName.Text.Trim().ToLower().Replace(".exe", "");
+                string name = cboProcessName.Text.Trim().ToLower();
+                if (name.EndsWith(".exe")) name = name[..^4];
+                if (name.Length == 0) return;
+                _targetProcessName = name;
                 StartSystem(3, (_isEnglish ? "Watching: " : "Đang canh: ") + _targetProcessName);
             };
 
@@ -262,99 +296,71 @@ namespace GOOT
                     MessageBox.Show(_isEnglish ? "Please select at least one day." : "Vui lòng chọn ít nhất một ngày.");
                     return;
                 }
-
-                DateTime? nextRun = GetNextWeeklyTime((int)numHoursWeekly.Value, (int)numMinutesWeekly.Value);
-                if (nextRun.HasValue)
-                {
-                    _targetTime = nextRun.Value;
-                    // Khi người dùng bấm nút Set, lưu trạng thái Active
-                    SaveSettings(true);
-                    StartSystem(4, (_isEnglish ? "Next run: " : "Lần chạy tới: ") + _targetTime.ToString("dd/MM HH:mm"));
-                }
+                StartWeekly();
             };
 
             btnCancel.Click += BtnCancel_Click;
             btnDonate.Click += (s, e) => ShowDonationDialog();
-            lnkAuthor.Click += (s, e) => { try { Process.Start(new ProcessStartInfo { FileName = "https://www.facebook.com/toanbb.pro/", UseShellExecute = true }); } catch { } };
-            lnkRepo.Click += (s, e) => { try { Process.Start(new ProcessStartInfo { FileName = "https://github.com/toanbbpro/GOOT", UseShellExecute = true }); } catch { } };
+            lnkAuthor.Click += (s, e) => OpenUrl("https://www.facebook.com/toanbb.pro/");
+            lnkRepo.Click += (s, e) => OpenUrl("https://github.com/toanbbpro/GOOT");
 
-            notifyIcon = new NotifyIcon { Icon = this.Icon, Text = "GOOT", Visible = false };
-            notifyIcon.MouseDoubleClick += (s, e) => { this.Show(); this.WindowState = FormWindowState.Normal; notifyIcon.Visible = false; };
+            notifyIcon.MouseDoubleClick += (s, e) => { Show(); WindowState = FormWindowState.Normal; notifyIcon.Visible = false; };
+        }
+
+        private static void OpenUrl(string url)
+        {
+            try { Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true }); } catch { }
         }
 
         // --- HÀM LƯU / TẢI SETTINGS ---
-        private void SaveSettings(bool isActive)
+        private void ApplySettings()
         {
-            try
-            {
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(REG_PATH);
-                key.SetValue("WeeklyHour", (int)numHoursWeekly.Value);
-                key.SetValue("WeeklyMinute", (int)numMinutesWeekly.Value);
+            numHoursWeekly.Value = Math.Clamp(_settings.WeeklyHour, 0, 23);
+            numMinutesWeekly.Value = Math.Clamp(_settings.WeeklyMinute, 0, 59);
+            foreach (int i in _settings.WeeklyDays ?? Array.Empty<int>())
+                if (i >= 0 && i < chkListDays.Items.Count) chkListDays.SetItemChecked(i, true);
 
-                string checkedIndices = string.Join(",", chkListDays.CheckedIndices.Cast<int>());
-                key.SetValue("WeeklyDays", checkedIndices);
-
-                if (chkPassword.Checked && !string.IsNullOrEmpty(txtPassword.Text))
-                {
-                    key.SetValue("Password", txtPassword.Text);
-                    key.SetValue("UsePassword", 1);
-                }
-                else
-                {
-                    key.DeleteValue("Password", false);
-                    key.SetValue("UsePassword", 0);
-                }
-
-                key.SetValue("IsWeeklyActive", isActive ? 1 : 0);
-                key.Close();
-            }
-            catch { }
+            // Bản cũ (v1.3.x) chỉ có mật khẩu dạng rõ -> coi như chưa đặt mật khẩu
+            _settings.UsePassword = _settings.UsePassword && !string.IsNullOrEmpty(_settings.PasswordHash);
+            chkPassword.Checked = _settings.UsePassword;
+            txtPassword.PlaceholderText = _settings.UsePassword ? "••••••" : "";
+            chkStartWithWindows.Checked = SettingsService.IsStartupEnabled();
         }
 
-        private void LoadSettings()
+        private void SaveSettings()
         {
-            try
+            _settings.WeeklyHour = (int)numHoursWeekly.Value;
+            _settings.WeeklyMinute = (int)numMinutesWeekly.Value;
+            _settings.WeeklyDays = chkListDays.CheckedIndices.Cast<int>().ToArray();
+            _settings.IsEnglish = _isEnglish;
+
+            // Chỉ lưu hash, không bao giờ giữ mật khẩu dạng rõ
+            if (!chkPassword.Checked) _settings.PasswordHash = "";
+            else if (txtPassword.Text.Length > 0)
             {
-                RegistryKey key = Registry.CurrentUser.OpenSubKey(REG_PATH);
-                if (key != null)
-                {
-                    if (key.GetValue("WeeklyHour") != null) numHoursWeekly.Value = (int)key.GetValue("WeeklyHour");
-                    if (key.GetValue("WeeklyMinute") != null) numMinutesWeekly.Value = (int)key.GetValue("WeeklyMinute");
-
-                    if (key.GetValue("UsePassword") != null) chkPassword.Checked = (int)key.GetValue("UsePassword") == 1;
-                    if (key.GetValue("Password") != null) txtPassword.Text = (string)key.GetValue("Password");
-
-                    string daysStr = key.GetValue("WeeklyDays") as string;
-                    if (!string.IsNullOrEmpty(daysStr))
-                    {
-                        if (chkListDays.Items.Count == 0) UpdateLanguage();
-
-                        string[] indices = daysStr.Split(',');
-                        foreach (string idx in indices)
-                        {
-                            if (int.TryParse(idx, out int i) && i >= 0 && i < chkListDays.Items.Count)
-                            {
-                                chkListDays.SetItemChecked(i, true);
-                            }
-                        }
-                    }
-
-                    // AUTO RESUME
-                    int isActive = (int)key.GetValue("IsWeeklyActive", 0);
-                    if (isActive == 1)
-                    {
-                        tabControl.SelectedTab = tabWeekly;
-                        DateTime? nextRun = GetNextWeeklyTime((int)numHoursWeekly.Value, (int)numMinutesWeekly.Value);
-                        if (nextRun.HasValue)
-                        {
-                            _targetTime = nextRun.Value;
-                            StartSystem(4, (_isEnglish ? "Next run: " : "Lần chạy tới: ") + _targetTime.ToString("dd/MM HH:mm"));
-                        }
-                    }
-                    key.Close();
-                }
+                _settings.PasswordHash = SettingsService.HashPassword(txtPassword.Text);
+                txtPassword.Clear();
             }
-            catch { }
+            _settings.UsePassword = !string.IsNullOrEmpty(_settings.PasswordHash);
+            txtPassword.PlaceholderText = _settings.UsePassword ? "••••••" : "";
+
+            try { SettingsService.Save(_settings); } catch { }
+        }
+
+        // AUTO RESUME lịch tuần sau khi khởi động
+        private void ResumeWeekly()
+        {
+            if (!_settings.IsWeeklyActive) return;
+            tabControl.SelectedTab = tabWeekly;
+            StartWeekly();
+        }
+
+        private void StartWeekly()
+        {
+            DateTime? nextRun = GetNextWeeklyTime((int)numHoursWeekly.Value, (int)numMinutesWeekly.Value);
+            if (!nextRun.HasValue) return;
+            _targetTime = nextRun.Value;
+            StartSystem(4, (_isEnglish ? "Next run: " : "Lần chạy tới: ") + _targetTime.ToString("dd/MM HH:mm"));
         }
 
         private void MakeCyclic(NumericUpDown nud, int max)
@@ -368,24 +374,9 @@ namespace GOOT
             };
         }
 
-        private void CheckStartupState()
-        {
-            try
-            {
-                RegistryKey rk = Registry.CurrentUser.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", true);
-                if (rk.GetValue("GOOT") != null) chkStartWithWindows.Checked = true;
-            }
-            catch { }
-        }
-
         private void SetStartup(bool enable)
         {
-            try
-            {
-                RegistryKey rk = Registry.CurrentUser.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", true);
-                if (enable) rk.SetValue("GOOT", Application.ExecutablePath);
-                else rk.DeleteValue("GOOT", false);
-            }
+            try { SettingsService.SetStartup(enable); }
             catch (Exception ex) { MessageBox.Show("Error: " + ex.Message); }
         }
 
@@ -411,6 +402,29 @@ namespace GOOT
             return null;
         }
 
+        private string ActionName() => (_isEnglish ? ActionsEn : ActionsVn)[(int)_settings.Action];
+
+        private string AtText(DateTime t) => $"{ActionName()} {(_isEnglish ? "at" : "lúc")}: {t:HH:mm:ss}";
+
+        private TabPage? TabForMode(int mode) => mode switch
+        {
+            1 => tabCountdown,
+            2 => tabTime,
+            3 => tabProcess,
+            4 => tabWeekly,
+            _ => null
+        };
+
+        private void SetSecurityVisible(bool show)
+        {
+            if (grpSecurity.Visible != show)
+            {
+                grpSecurity.Visible = show;
+                Height += (show ? 1 : -1) * LogicalToDeviceUnits(SecurityHeight);
+            }
+            UpdateSecurityButtonText();
+        }
+
         private void UpdateSecurityButtonText()
         {
             if (_isEnglish) btnToggleSecurity.Text = grpSecurity.Visible ? "Hide Security Options" : "Show Security Options";
@@ -419,8 +433,6 @@ namespace GOOT
 
         private void UpdateLanguage()
         {
-            string ver = "1.3.2";
-
             bool[] checkedDays = new bool[7];
             if (chkListDays.Items.Count > 0)
                 for (int i = 0; i < 7; i++) checkedDays[i] = chkListDays.GetItemChecked(i);
@@ -430,7 +442,6 @@ namespace GOOT
             if (_isEnglish)
             {
                 try { btnLangFlag.BackgroundImage = Properties.Resources.flag_us; } catch { btnLangFlag.Text = "US"; }
-                UpdateSecurityButtonText();
 
                 tabCountdown.Text = "Countdown"; tabTime.Text = "Schedule"; tabProcess.Text = "Auto Close";
                 tabWeekly.Text = "Weekly"; tabAbout.Text = "About";
@@ -438,23 +449,22 @@ namespace GOOT
                 btnStartCountdown.Text = "START"; btnStartTime.Text = "SET"; btnStartProcess.Text = "MONITOR";
                 btnStartWeekly.Text = "SET SCHEDULE";
 
-                lblProcessHint.Text = "Enter process name (e.g., chrome, notepad)";
-                lblAppInfo.Text = $"GOOT - Get Off On Time\nVersion {ver}";
+                lblProcessHint.Text = "Type or pick a process name (e.g., chrome, notepad)";
+                lblAppInfo.Text = $"GOOT - Get Off On Time\nVersion {Version}";
                 lnkRepo.Text = "Homepage: GitHub Repo";
                 lnkAuthor.Text = "Author: ToanBB.Pro";
+                lblAction.Text = "Action:";
                 grpSecurity.Text = "Security Control"; chkPassword.Text = "Require Password";
                 btnCancel.Text = _isRunning ? "STOP NOW" : "CANCEL";
                 chkStartWithWindows.Text = "Start with Windows";
                 chkSelectAllDays.Text = "Select All";
 
-                string[] daysEn = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
-                chkListDays.Items.AddRange(daysEn);
+                chkListDays.Items.AddRange(new object[] { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" });
                 if (!_isRunning) lblStatusLeft.Text = "Ready";
             }
             else
             {
                 try { btnLangFlag.BackgroundImage = Properties.Resources.flag_vn; } catch { btnLangFlag.Text = "VN"; }
-                UpdateSecurityButtonText();
 
                 tabCountdown.Text = "Đếm ngược"; tabTime.Text = "Chọn giờ"; tabProcess.Text = "Tắt khi mở app";
                 tabWeekly.Text = "Lịch tuần"; tabAbout.Text = "Giới thiệu";
@@ -462,129 +472,170 @@ namespace GOOT
                 btnStartCountdown.Text = "BẮT ĐẦU"; btnStartTime.Text = "HẸN GIỜ"; btnStartProcess.Text = "THEO DÕI";
                 btnStartWeekly.Text = "ĐẶT LỊCH TẮT";
 
-                lblProcessHint.Text = "Tên app cần theo dõi (ví dụ: chrome, notepad)";
-                lblAppInfo.Text = $"GOOT - Get Off On Time\nPhiên bản {ver}";
+                lblProcessHint.Text = "Gõ hoặc chọn tên app cần theo dõi (ví dụ: chrome, notepad)";
+                lblAppInfo.Text = $"GOOT - Get Off On Time\nPhiên bản {Version}";
                 lnkRepo.Text = "Trang chủ: GitHub Repo";
                 lnkAuthor.Text = "Tác giả: ToanBB.Pro";
+                lblAction.Text = "Hành động:";
                 grpSecurity.Text = "Bảo mật"; chkPassword.Text = "Dùng mật khẩu";
                 btnCancel.Text = _isRunning ? "DỪNG NGAY" : "HỦY HẸN GIỜ";
                 chkStartWithWindows.Text = "Chạy cùng Windows";
                 chkSelectAllDays.Text = "Chọn tất cả";
 
-                string[] daysVn = { "Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy" };
-                chkListDays.Items.AddRange(daysVn);
+                chkListDays.Items.AddRange(new object[] { "Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy" });
                 if (!_isRunning) lblStatusLeft.Text = "Sẵn sàng";
             }
 
+            UpdateSecurityButtonText();
             for (int i = 0; i < 7; i++) chkListDays.SetItemChecked(i, checkedDays[i]);
+
+            cboAction.Items.Clear();
+            cboAction.Items.AddRange(_isEnglish ? ActionsEn : ActionsVn);
+            cboAction.SelectedIndex = (int)_settings.Action;
         }
 
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            if (this.WindowState == FormWindowState.Minimized) { this.Hide(); notifyIcon.Visible = true; }
+            if (WindowState == FormWindowState.Minimized) { Hide(); notifyIcon.Visible = true; }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            // Đang chạy: chỉ cho thoát khi nhập đúng mật khẩu, nếu không thì ẩn xuống khay
+            if (_isRunning && e.CloseReason == CloseReason.UserClosing && (!_settings.UsePassword || !ConfirmPassword()))
+            {
+                e.Cancel = true;
+                WindowState = FormWindowState.Minimized;
+            }
+            base.OnFormClosing(e);
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            SaveSettings();
+            notifyIcon.Dispose();
+            base.OnFormClosed(e);
+        }
+
+        private bool ConfirmPassword()
+        {
+            if (!_settings.UsePassword) return true;
+            string? input = Prompt.ShowDialog(_isEnglish ? "Enter password:" : "Nhập mật khẩu:", _isEnglish ? "Verify" : "Xác thực");
+            if (input == null) return false;
+            if (SettingsService.VerifyPassword(input, _settings.PasswordHash)) return true;
+            MessageBox.Show(_isEnglish ? "Wrong password." : "Sai mật khẩu.", "GOOT");
+            return false;
         }
 
         // --- HÀM KHÓA/MỞ CONTROL TRONG TAB ---
-        private void ToggleCurrentTabControls(TabPage page, bool enable)
+        private void ToggleCurrentTabControls(TabPage? page, bool enable)
         {
-            foreach (Control c in page.Controls)
-            {
-                c.Enabled = enable;
-            }
+            if (page == null) return;
+            foreach (Control c in page.Controls) c.Enabled = enable;
         }
 
         private void StartSystem(int mode, string msg)
         {
-            _mode = mode; _isRunning = true;
+            if (chkPassword.Checked && txtPassword.Text.Length == 0 && string.IsNullOrEmpty(_settings.PasswordHash))
+            {
+                MessageBox.Show(_isEnglish ? "Please enter a password." : "Vui lòng nhập mật khẩu.", "GOOT");
+                return;
+            }
+
+            _mode = mode; _isRunning = true; _warned = false;
+            _settings.IsWeeklyActive = mode == 4;
+            SaveSettings();
+
             lblStatusLeft.Text = msg; lblStatusLeft.ForeColor = Color.Red;
 
-            // Khóa Input bảo mật
-            chkPassword.Enabled = false;
-            txtPassword.Enabled = false;
+            // Khóa Input bảo mật, hành động và Tab đang chạy
+            chkPassword.Enabled = txtPassword.Enabled = cboAction.Enabled = false;
+            ToggleCurrentTabControls(TabForMode(mode), false);
 
-            // Khóa Input trong Tab đang chạy
-            if (mode == 1) ToggleCurrentTabControls(tabCountdown, false);
-            if (mode == 2) ToggleCurrentTabControls(tabTime, false);
-            if (mode == 3) ToggleCurrentTabControls(tabProcess, false);
             if (mode == 4)
             {
-                ToggleCurrentTabControls(tabWeekly, false);
-
                 // ĐỒNG BỘ STARTUP: Nếu chạy Weekly -> Bắt buộc bật Startup và khóa lại
-                chkStartWithWindows.Checked = true;
-                SetStartup(true);
+                if (chkStartWithWindows.Checked) SetStartup(true);
+                else chkStartWithWindows.Checked = true; // CheckedChanged sẽ gọi SetStartup
                 chkStartWithWindows.Enabled = false;
             }
 
             mainTimer.Start();
             UpdateLanguage();
-
-            if (!grpSecurity.Visible)
-            {
-                grpSecurity.Visible = true;
-                this.Size = _expandedSize;
-                UpdateSecurityButtonText();
-            }
+            SetSecurityVisible(true);
         }
 
-        private void BtnCancel_Click(object sender, EventArgs e)
+        private void StopSystem()
         {
-            if (!_isRunning) return;
-
-            if (chkPassword.Checked && Prompt.ShowDialog("Pass:", "Verify") != txtPassword.Text) return;
-
             mainTimer.Stop(); _isRunning = false;
 
-            // Mở lại Input bảo mật
-            chkPassword.Enabled = true;
-            txtPassword.Enabled = true;
+            // Mở lại Input bảo mật, hành động và Tab
+            chkPassword.Enabled = txtPassword.Enabled = cboAction.Enabled = true;
+            ToggleCurrentTabControls(TabForMode(_mode), true);
+            chkStartWithWindows.Enabled = true;
 
-            // Mở lại các Control trong Tab
-            if (_mode == 1) ToggleCurrentTabControls(tabCountdown, true);
-            if (_mode == 2) ToggleCurrentTabControls(tabTime, true);
-            if (_mode == 3) ToggleCurrentTabControls(tabProcess, true);
-            if (_mode == 4)
-            {
-                ToggleCurrentTabControls(tabWeekly, true);
-                // Mở lại ô Startup để user tùy chỉnh
-                chkStartWithWindows.Enabled = true;
-                SaveSettings(false); // Xóa active state
-            }
+            _settings.IsWeeklyActive = false;
+            SaveSettings();
 
             lblStatusLeft.ForeColor = Color.Black;
             UpdateLanguage();
         }
 
-        private void MainTimer_Tick(object sender, EventArgs e)
+        private void BtnCancel_Click(object? sender, EventArgs e)
+        {
+            if (_isRunning && ConfirmPassword()) StopSystem();
+        }
+
+        private void MainTimer_Tick(object? sender, EventArgs e)
         {
             if (_mode == 3)
             {
-                if (Process.GetProcessesByName(_targetProcessName).Length > 0) ShutdownNow();
+                Process[] procs = Process.GetProcessesByName(_targetProcessName);
+                bool found = procs.Length > 0;
+                foreach (Process p in procs) p.Dispose();
+                if (found) ExecuteAction();
+                return;
             }
-            else
+
+            TimeSpan remain = _targetTime - DateTime.Now;
+            if (remain.TotalSeconds <= 0)
             {
-                TimeSpan remain = _targetTime - DateTime.Now;
-                if (remain.TotalSeconds <= 0)
-                {
-                    ShutdownNow();
-                }
-                else
-                {
-                    string prefix = _isEnglish ? "Remaining: " : "Còn lại: ";
-                    if (_mode == 4 && remain.TotalHours > 24)
-                        lblStatusLeft.Text = prefix + remain.ToString(@"dd\.hh\:mm\:ss");
-                    else
-                        lblStatusLeft.Text = prefix + remain.ToString(@"hh\:mm\:ss");
-                }
+                ExecuteAction();
+                return;
             }
+
+            if (!_warned && remain.TotalSeconds <= 30)
+            {
+                _warned = true;
+                notifyIcon.Visible = true;
+                notifyIcon.ShowBalloonTip(5000, "GOOT", _isEnglish ? $"{ActionName()} in 30 seconds!" : $"{ActionName()} sau 30 giây!", ToolTipIcon.Warning);
+            }
+
+            string prefix = _isEnglish ? "Remaining: " : "Còn lại: ";
+            lblStatusLeft.Text = prefix + remain.ToString(_mode == 4 && remain.TotalHours > 24 ? @"dd\.hh\:mm\:ss" : @"hh\:mm\:ss");
         }
 
-        private void ShutdownNow() { Process.Start(new ProcessStartInfo("shutdown", "/s /f /t 0") { CreateNoWindow = true, UseShellExecute = false }); }
+        private void ExecuteAction()
+        {
+            mainTimer.Stop(); // Dừng trước để không bao giờ lặp lại
+            try { PowerService.Execute(_settings.Action); }
+            catch (Exception ex) { MessageBox.Show("Error: " + ex.Message); }
+
+            // Lịch tuần: lên lịch lần tiếp theo (cho Sleep/Lock...), các chế độ khác thì dừng
+            DateTime? next = _mode == 4 ? GetNextWeeklyTime((int)numHoursWeekly.Value, (int)numMinutesWeekly.Value) : null;
+            if (next.HasValue)
+            {
+                _targetTime = next.Value;
+                _warned = false;
+                mainTimer.Start();
+            }
+            else StopSystem();
+        }
 
         private void ShowDonationDialog()
         {
-            Form f = new Form { Text = "Donate", Size = new Size(320, 440), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedToolWindow, BackColor = Color.White };
+            using Form f = new Form { Text = "Donate", Size = new Size(320, 440), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedToolWindow, BackColor = Color.White };
             PictureBox pb = new PictureBox { Size = new Size(240, 240), Location = new Point(35, 15), SizeMode = PictureBoxSizeMode.Zoom, BorderStyle = BorderStyle.FixedSingle };
             try { pb.Image = Properties.Resources.qr; } catch { }
 
@@ -607,13 +658,16 @@ namespace GOOT
 
     public static class Prompt
     {
-        public static string ShowDialog(string text, string caption)
+        // Trả về null nếu người dùng hủy
+        public static string? ShowDialog(string text, string caption)
         {
-            Form prompt = new Form() { Width = 300, Height = 150, Text = caption, StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog };
-            TextBox t = new TextBox() { Left = 20, Top = 45, Width = 240, PasswordChar = '•' };
-            Button b = new Button() { Text = "OK", Left = 180, Width = 80, Top = 80, DialogResult = DialogResult.OK };
-            prompt.Controls.AddRange(new Control[] { t, b });
-            return prompt.ShowDialog() == DialogResult.OK ? t.Text : "";
+            using Form prompt = new Form { Width = 300, Height = 160, Text = caption, StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, TopMost = true };
+            Label l = new Label { Text = text, Left = 20, Top = 15, Width = 240 };
+            TextBox t = new TextBox { Left = 20, Top = 40, Width = 240, PasswordChar = '•' };
+            Button b = new Button { Text = "OK", Left = 180, Width = 80, Top = 75, DialogResult = DialogResult.OK };
+            prompt.Controls.AddRange(new Control[] { l, t, b });
+            prompt.AcceptButton = b;
+            return prompt.ShowDialog() == DialogResult.OK ? t.Text : null;
         }
     }
 }
