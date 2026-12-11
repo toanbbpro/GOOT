@@ -57,6 +57,8 @@ namespace GOOT
         private CheckBox chkStartWithWindows;
 
         private NotifyIcon notifyIcon;
+        private ContextMenuStrip trayMenu;
+        private ToolStripMenuItem mnuOpen, mnuExit;
         private System.Windows.Forms.Timer mainTimer;
         private System.Windows.Forms.Timer clockTimer;
 
@@ -68,6 +70,7 @@ namespace GOOT
         private bool _isRunning = false;
         private bool _isEnglish = false;
         private bool _warned = false; // Đã hiện cảnh báo 30 giây chưa
+        private bool _allowExit = false;
 
         // Chiều cao (logic, 96 DPI) của phần bảo mật khi mở rộng
         private const int SecurityHeight = 150;
@@ -200,7 +203,11 @@ namespace GOOT
             lblStatusRight = new ToolStripStatusLabel { Text = "00:00:00", BorderSides = ToolStripStatusLabelBorderSides.Left, Padding = new Padding(10, 0, 0, 0) };
             statusStrip.Items.AddRange(new ToolStripItem[] { lblStatusLeft, lblStatusRight });
 
-            notifyIcon = new NotifyIcon { Icon = Icon, Text = "GOOT", Visible = false };
+            mnuOpen = new ToolStripMenuItem();
+            mnuExit = new ToolStripMenuItem();
+            trayMenu = new ContextMenuStrip();
+            trayMenu.Items.AddRange(new ToolStripItem[] { mnuOpen, mnuExit });
+            notifyIcon = new NotifyIcon { Icon = Icon, Text = "GOOT", Visible = false, ContextMenuStrip = trayMenu };
 
             Controls.Add(btnLangFlag);
             Controls.Add(btnToggleSecurity);
@@ -311,7 +318,14 @@ namespace GOOT
             lnkAuthor.Click += (s, e) => OpenUrl("https://www.facebook.com/toanbb.pro/");
             lnkRepo.Click += (s, e) => OpenUrl("https://github.com/toanbbpro/GOOT");
 
-            notifyIcon.MouseDoubleClick += (s, e) => { Show(); WindowState = FormWindowState.Normal; notifyIcon.Visible = false; };
+            mnuOpen.Click += (s, e) => RestoreFromTray();
+            mnuExit.Click += (s, e) =>
+            {
+                if (_isRunning && _settings.UsePassword && !ConfirmPassword()) return;
+                _allowExit = true;
+                Application.Exit();
+            };
+            notifyIcon.MouseDoubleClick += (s, e) => RestoreFromTray();
         }
 
         // --- CẬP NHẬT ---
@@ -501,6 +515,7 @@ namespace GOOT
                 chkSelectAllDays.Text = "Select All";
 
                 chkListDays.Items.AddRange(new object[] { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" });
+                mnuOpen.Text = "Open GOOT"; mnuExit.Text = "Exit";
                 if (!_isRunning) lblStatusLeft.Text = "Ready";
             }
             else
@@ -525,6 +540,7 @@ namespace GOOT
                 chkSelectAllDays.Text = "Chọn tất cả";
 
                 chkListDays.Items.AddRange(new object[] { "Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy" });
+                mnuOpen.Text = "Mở GOOT"; mnuExit.Text = "Thoát";
                 if (!_isRunning) lblStatusLeft.Text = "Sẵn sàng";
             }
 
@@ -536,6 +552,14 @@ namespace GOOT
             cboAction.SelectedIndex = (int)_settings.Action;
         }
 
+        private void RestoreFromTray()
+        {
+            Show();
+            WindowState = FormWindowState.Normal;
+            Activate();
+            notifyIcon.Visible = false;
+        }
+
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
@@ -544,11 +568,13 @@ namespace GOOT
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            // Đang chạy: chỉ cho thoát khi nhập đúng mật khẩu, nếu không thì ẩn xuống khay
-            if (_isRunning && e.CloseReason == CloseReason.UserClosing && (!_settings.UsePassword || !ConfirmPassword()))
+            // Ấn X chỉ ẩn xuống tray; muốn thoát phải chọn Thoát ở menu tray
+            if (!_allowExit && e.CloseReason == CloseReason.UserClosing)
             {
                 e.Cancel = true;
-                WindowState = FormWindowState.Minimized;
+                Hide();
+                notifyIcon.Visible = true;
+                return;
             }
             base.OnFormClosing(e);
         }
@@ -557,6 +583,7 @@ namespace GOOT
         {
             SaveSettings();
             notifyIcon.Dispose();
+            trayMenu.Dispose();
             base.OnFormClosed(e);
         }
 
