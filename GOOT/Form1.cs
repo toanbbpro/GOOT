@@ -3,6 +3,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace GOOT
@@ -47,7 +48,7 @@ namespace GOOT
         // Tab Chặn App
         private Label lblProcessHint;
         private ComboBox cboProcessName;
-        private Button btnStartCountdown, btnStartTime, btnStartProcess, btnDonate;
+        private Button btnStartCountdown, btnStartTime, btnStartProcess, btnDonate, btnCheckUpdate;
 
         // Tab Giới thiệu
         private Label lblAppInfo;
@@ -163,12 +164,16 @@ namespace GOOT
             lnkRepo = new LinkLabel { Location = new Point(0, 50), Size = new Size(500, 20), TextAlign = ContentAlignment.MiddleCenter, LinkBehavior = LinkBehavior.HoverUnderline };
             lnkAuthor = new LinkLabel { Text = "Author: ToanBB.Pro", Location = new Point(0, 75), Size = new Size(500, 20), TextAlign = ContentAlignment.MiddleCenter, LinkBehavior = LinkBehavior.HoverUnderline };
 
-            btnDonate = CreateButton("☕ Buy me a coffee", Color.Gold, new Point(130, 115));
+            // Hai nút đặt cạnh nhau, căn giữa
+            btnDonate = CreateButton("☕ Buy me a coffee", Color.Gold, new Point(32, 110));
+            btnDonate.Width = 200;
             btnDonate.ForeColor = Color.Black;
+            btnCheckUpdate = CreateButton("Check for Updates", Color.SeaGreen, new Point(252, 110));
+            btnCheckUpdate.Width = 200;
 
             chkStartWithWindows = new CheckBox { Text = "Start with Windows", Location = new Point(10, 185), AutoSize = true, Font = new Font("Segoe UI", 9F) };
 
-            tabAbout.Controls.AddRange(new Control[] { lblAppInfo, lnkRepo, lnkAuthor, btnDonate, chkStartWithWindows });
+            tabAbout.Controls.AddRange(new Control[] { lblAppInfo, lnkRepo, lnkAuthor, btnDonate, btnCheckUpdate, chkStartWithWindows });
 
             tabControl.TabPages.AddRange(new TabPage[] { tabCountdown, tabTime, tabWeekly, tabProcess, tabAbout });
 
@@ -301,10 +306,45 @@ namespace GOOT
 
             btnCancel.Click += BtnCancel_Click;
             btnDonate.Click += (s, e) => ShowDonationDialog();
+            btnCheckUpdate.Click += async (s, e) => await CheckForUpdateAsync(silent: false);
+            Shown += async (s, e) => { if (!_isRunning) await CheckForUpdateAsync(silent: true); };
             lnkAuthor.Click += (s, e) => OpenUrl("https://www.facebook.com/toanbb.pro/");
             lnkRepo.Click += (s, e) => OpenUrl("https://github.com/toanbbpro/GOOT");
 
             notifyIcon.MouseDoubleClick += (s, e) => { Show(); WindowState = FormWindowState.Normal; notifyIcon.Visible = false; };
+        }
+
+        // --- CẬP NHẬT ---
+        private async Task CheckForUpdateAsync(bool silent)
+        {
+            btnCheckUpdate.Enabled = false;
+            try
+            {
+                UpdateInfo? info = await UpdateService.CheckForUpdateAsync(Version);
+                if (info == null)
+                {
+                    if (!silent) MessageBox.Show(_isEnglish ? "You are on the latest version." : "Bạn đang dùng phiên bản mới nhất.", "GOOT");
+                    return;
+                }
+
+                string question = _isEnglish
+                    ? $"New version v{info.Version} is available. Update now?"
+                    : $"Đã có phiên bản mới v{info.Version}. Cập nhật ngay?";
+                if (MessageBox.Show(question, "GOOT", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+                if (_isRunning)
+                {
+                    MessageBox.Show(_isEnglish ? "Please stop the active task before updating." : "Vui lòng hủy tác vụ đang chạy trước khi cập nhật.", "GOOT");
+                    return;
+                }
+
+                if (await UpdateService.DownloadAndApplyAsync(info.DownloadUrl)) Application.Exit();
+                else MessageBox.Show(_isEnglish ? "Update failed. Please try again later." : "Cập nhật thất bại. Vui lòng thử lại sau.", "GOOT");
+            }
+            finally
+            {
+                if (!IsDisposed) btnCheckUpdate.Enabled = true; // Form có thể đã đóng sau Application.Exit()
+            }
         }
 
         private static void OpenUrl(string url)
@@ -453,6 +493,7 @@ namespace GOOT
                 lblAppInfo.Text = $"GOOT - Get Off On Time\nVersion {Version}";
                 lnkRepo.Text = "Homepage: GitHub Repo";
                 lnkAuthor.Text = "Author: ToanBB.Pro";
+                btnCheckUpdate.Text = "Check for Updates";
                 lblAction.Text = "Action:";
                 grpSecurity.Text = "Security Control"; chkPassword.Text = "Require Password";
                 btnCancel.Text = _isRunning ? "STOP NOW" : "CANCEL";
@@ -476,6 +517,7 @@ namespace GOOT
                 lblAppInfo.Text = $"GOOT - Get Off On Time\nPhiên bản {Version}";
                 lnkRepo.Text = "Trang chủ: GitHub Repo";
                 lnkAuthor.Text = "Tác giả: ToanBB.Pro";
+                btnCheckUpdate.Text = "Kiểm tra cập nhật";
                 lblAction.Text = "Hành động:";
                 grpSecurity.Text = "Bảo mật"; chkPassword.Text = "Dùng mật khẩu";
                 btnCancel.Text = _isRunning ? "DỪNG NGAY" : "HỦY HẸN GIỜ";
