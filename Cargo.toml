@@ -1,0 +1,43 @@
+[package]
+name = "goot"
+version = "2.0.0"
+edition = "2024"
+description = "GOOT - Get Off On Time (Auto Shutdown PC utility for Windows)"
+authors = ["ToanBB.Pro"]
+license = "GPL-3.0"
+
+[[bin]]
+name = "goot"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
+egui = "0.31"
+tray-icon = "0.20"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "ico"] }
+winreg = "0.55"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+sha2 = "0.10"
+base64 = "0.22"
+getrandom = "0.2"
+ureq = { version = "2.12", features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rfd = "0.15"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_Power",
+    "Win32_System_Shutdown",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+winres = "0.1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

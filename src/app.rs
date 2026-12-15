@@ -1,0 +1,1153 @@
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use chrono::{DateTime, Datelike, Local, NaiveTime, TimeDelta, Timelike};
+use eframe::egui::{self, Color32, RichText, TextureHandle, Vec2, ViewportCommand};
+use tray_icon::menu::{Menu, MenuEvent, MenuItem};
+use tray_icon::{MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+use crate::i18n;
+use crate::power::{self, PowerAction};
+use crate::process_watch;
+use crate::settings::{self, AppSettings};
+use crate::updater::{self, UpdateInfo};
+
+pub const APP_VERSION: &str = match option_env!("GOOT_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
+// Modern Slate + Semantic Palette (ui-ux-pro-max)
+const SIDEBAR_BG: Color32 = Color32::from_rgb(15, 23, 42); // #0F172A
+const SIDEBAR_ACTIVE: Color32 = Color32::from_rgb(30, 41, 59); // #1E293B
+const SIDEBAR_TEXT: Color32 = Color32::from_rgb(203, 213, 225); // #CBD5E1
+const SIDEBAR_MUTED: Color32 = Color32::from_rgb(100, 116, 139); // #64748B
+const BG_CANVAS: Color32 = Color32::from_rgb(248, 250, 252); // #F8FAFC
+const BG_CARD: Color32 = Color32::WHITE;
+const BG_SUBTLE: Color32 = Color32::from_rgb(241, 245, 249); // #F1F5F9
+const BORDER_SUBTLE: Color32 = Color32::from_rgb(226, 232, 240); // #E2E8F0
+const TEXT_PRIMARY: Color32 = Color32::from_rgb(15, 23, 42); // #0F172A
+const TEXT_MUTED: Color32 = Color32::from_rgb(100, 116, 139); // #64748B
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Countdown = 1,
+    Schedule = 2,
+    Weekly = 4,
+    Process = 3,
+    About = 5,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AuthPurpose {
+    StopTask,
+    ExitApp,
+}
+
+#[derive(Default)]
+struct TimerState {
+    running: bool,
+    mode: u8,
+    target_time: Option<DateTime<Local>>,
+    target_process: String,
+    action: PowerAction,
+    is_english: bool,
+    warned_30s: bool,
+    weekly_days: [bool; 7],
+    weekly_hour: u32,
+    weekly_minute: u32,
+    just_stopped_non_weekly: bool,
+}
+
+impl Default for PowerAction {
+    fn default() -> Self {
+        Self::Shutdown
+    }
+}
+
+pub struct GootApp {
+    settings: AppSettings,
+    startup_enabled: bool,
+    tab: Tab,
+    allow_exit: bool,
+
+    cd_h: i32,
+    cd_m: i32,
+    cd_s: i32,
+
+    sch_h: i32,
+    sch_m: i32,
+    sch_s: i32,
+
+    process_input: String,
+    running_processes: Vec<String>,
+
+    password_input: String,
+    pending_auth: Option<AuthPurpose>,
+    auth_input: String,
+
+    show_donate: bool,
+    checking_update: bool,
+    update_rx: Option<std::sync::mpsc::Receiver<Option<UpdateInfo>>>,
+    manual_update_check: bool,
+
+    timer: Arc<Mutex<TimerState>>,
+    status_text: String,
+    status_is_running: bool,
+
+    tex_vn: Option<TextureHandle>,
+    tex_us: Option<TextureHandle>,
+    tex_qr: Option<TextureHandle>,
+    _tray: Option<TrayIcon>,
+    mnu_open: MenuItem,
+    mnu_exit: MenuItem,
+}
+
+impl GootApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, tray_icon: Option<tray_icon::Icon>) -> Self {
+        let settings = settings::load();
+        let startup_enabled = settings::is_startup_enabled();
+        let now = Local::now();
+
+        let tex_vn = load_texture(&cc.egui_ctx, "flag_vn", include_bytes!("../assets/flag-vn.png"));
+        let tex_us = load_texture(&cc.egui_ctx, "flag_us", include_bytes!("../assets/flag-us.png"));
+        let tex_qr = load_texture(&cc.egui_ctx, "qr", include_bytes!("../assets/qr.jpg"));
+
+        let s = i18n::strings(settings.is_english);
+        let mnu_open = MenuItem::new(s.tray_open, true, None);
+        let mnu_exit = MenuItem::new(s.tray_exit, true, None);
+        let menu = Menu::new();
+        let _ = menu.append(&mnu_open);
+        let _ = menu.append(&mnu_exit);
+
+        let tray = tray_icon.and_then(|icon| {
+            TrayIconBuilder::new()
+                .with_menu(Box::new(menu))
+                .with_tooltip("GOOT")
+                .with_icon(icon)
+                .build()
+                .ok()
+        });
+
+        let timer = Arc::new(Mutex::new(TimerState {
+            action: settings.action,
+            is_english: settings.is_english,
+            weekly_days: settings.weekly_days,
+            weekly_hour: settings.weekly_hour,
+            weekly_minute: settings.weekly_minute,
+            ..Default::default()
+        }));
+
+        spawn_timer_thread(Arc::clone(&timer));
+
+        let mut app = Self {
+            settings,
+            startup_enabled,
+            tab: Tab::Countdown,
+            allow_exit: false,
+            cd_h: 0,
+            cd_m: 30,
+            cd_s: 0,
+            sch_h: now.hour() as i32,
+            sch_m: now.minute() as i32,
+            sch_s: 0,
+            process_input: String::new(),
+            running_processes: Vec::new(),
+            password_input: String::new(),
+            pending_auth: None,
+            auth_input: String::new(),
+            show_donate: false,
+            checking_update: false,
+            update_rx: None,
+            manual_update_check: false,
+            timer,
+            status_text: s.ready.to_string(),
+            status_is_running: false,
+            tex_vn,
+            tex_us,
+            tex_qr,
+            _tray: tray,
+            mnu_open,
+            mnu_exit,
+        };
+
+        if app.settings.is_weekly_active && app.settings.weekly_days.iter().any(|&d| d) {
+            app.tab = Tab::Weekly;
+            if let Some(next) = next_weekly_time(
+                &app.settings.weekly_days,
+                app.settings.weekly_hour,
+                app.settings.weekly_minute,
+            ) {
+                app.start_task(4, Some(next), String::new());
+            }
+        } else {
+            app.start_update_check(true);
+        }
+
+        app
+    }
+
+    fn start_update_check(&mut self, silent: bool) {
+        if self.checking_update {
+            return;
+        }
+        self.checking_update = true;
+        self.manual_update_check = !silent;
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.update_rx = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(updater::check_for_update(APP_VERSION));
+        });
+    }
+
+    fn poll_update_result(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.update_rx else { return };
+        let Ok(result) = rx.try_recv() else { return };
+        self.checking_update = false;
+        self.update_rx = None;
+
+        let str_tbl = i18n::strings(self.settings.is_english);
+        match result {
+            Some(info) => {
+                let msg = format!("v{}: {}", info.version, str_tbl.msg_update_avail);
+                let yes = rfd::MessageDialog::new()
+                    .set_title("GOOT")
+                    .set_description(&msg)
+                    .set_buttons(rfd::MessageButtons::YesNo)
+                    .show()
+                    == rfd::MessageDialogResult::Yes;
+                if yes {
+                    if self.status_is_running {
+                        show_info("GOOT", str_tbl.msg_update_stop_first);
+                    } else if updater::download_and_apply(&info.download_url) {
+                        self.allow_exit = true;
+                        ctx.send_viewport_cmd(ViewportCommand::Close);
+                    } else {
+                        show_info("GOOT", str_tbl.msg_update_fail);
+                    }
+                }
+            }
+            None if self.manual_update_check => {
+                show_info("GOOT", str_tbl.msg_latest);
+            }
+            None => {}
+        }
+    }
+
+    fn handle_tray_events(&mut self, ctx: &egui::Context) {
+        while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
+            if matches!(
+                ev,
+                TrayIconEvent::DoubleClick { .. }
+                    | TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        ..
+                    }
+            ) {
+                restore_window(ctx);
+            }
+        }
+        while let Ok(ev) = MenuEvent::receiver().try_recv() {
+            if ev.id == self.mnu_open.id() {
+                restore_window(ctx);
+            } else if ev.id == self.mnu_exit.id() {
+                if self.status_is_running && self.settings.use_password {
+                    restore_window(ctx);
+                    self.auth_input.clear();
+                    self.pending_auth = Some(AuthPurpose::ExitApp);
+                } else {
+                    self.allow_exit = true;
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                }
+            }
+        }
+    }
+
+    fn start_task(&mut self, mode: u8, target: Option<DateTime<Local>>, proc_name: String) {
+        let s = i18n::strings(self.settings.is_english);
+        if self.settings.use_password
+            && self.password_input.is_empty()
+            && self.settings.password_hash.is_empty()
+        {
+            show_info("GOOT", s.msg_need_pass);
+            return;
+        }
+
+        if !self.password_input.is_empty() {
+            self.settings.password_hash = settings::hash_password(&self.password_input);
+            self.password_input.clear();
+        }
+        self.settings.is_weekly_active = mode == 4;
+        if mode == 4 {
+            let _ = settings::set_startup(true);
+            self.startup_enabled = true;
+        }
+        settings::save(&self.settings);
+
+        {
+            let mut st = self.timer.lock().unwrap();
+            st.running = true;
+            st.mode = mode;
+            st.target_time = target;
+            st.target_process = proc_name.clone();
+            st.action = self.settings.action;
+            st.is_english = self.settings.is_english;
+            st.warned_30s = false;
+            st.weekly_days = self.settings.weekly_days;
+            st.weekly_hour = self.settings.weekly_hour;
+            st.weekly_minute = self.settings.weekly_minute;
+            st.just_stopped_non_weekly = false;
+        }
+
+        self.status_is_running = true;
+        self.status_text = match (mode, target) {
+            (3, _) => format!("{}: {}", s.watching, proc_name),
+            (4, Some(t)) => format!("{}: {}", s.next_run, t.format("%d/%m %H:%M")),
+            (_, Some(t)) => format!(
+                "{} {}: {}",
+                i18n::action_name(self.settings.is_english, self.settings.action),
+                s.at_word,
+                t.format("%H:%M:%S")
+            ),
+            _ => s.ready.to_string(),
+        };
+    }
+
+    fn stop_task(&mut self) {
+        {
+            let mut st = self.timer.lock().unwrap();
+            st.running = false;
+            st.mode = 0;
+            st.target_time = None;
+            st.just_stopped_non_weekly = false;
+        }
+        self.status_is_running = false;
+        self.settings.is_weekly_active = false;
+        settings::save(&self.settings);
+        self.status_text = i18n::strings(self.settings.is_english).ready.to_string();
+    }
+
+    fn trigger_active_start(&mut self) {
+        let s = i18n::strings(self.settings.is_english);
+        match self.tab {
+            Tab::Countdown => {
+                let total_secs = self.cd_h * 3600 + self.cd_m * 60 + self.cd_s;
+                if total_secs <= 0 {
+                    show_info("GOOT", s.msg_cd_zero);
+                    return;
+                }
+                let target = Local::now() + TimeDelta::seconds(i64::from(total_secs));
+                self.start_task(1, Some(target), String::new());
+            }
+            Tab::Schedule => {
+                let now = Local::now();
+                let time = NaiveTime::from_hms_opt(
+                    self.sch_h as u32,
+                    self.sch_m as u32,
+                    self.sch_s as u32,
+                )
+                .unwrap_or_default();
+                let mut target = now.date_naive().and_time(time).and_local_timezone(Local).unwrap();
+                if target < now {
+                    target += TimeDelta::days(1);
+                }
+                self.start_task(2, Some(target), String::new());
+            }
+            Tab::Process => {
+                let name = self
+                    .process_input
+                    .trim()
+                    .trim_end_matches(".exe")
+                    .trim_end_matches(".EXE")
+                    .to_ascii_lowercase();
+                if !name.is_empty() {
+                    self.start_task(3, None, name);
+                }
+            }
+            Tab::Weekly => {
+                if !self.settings.weekly_days.iter().any(|&d| d) {
+                    show_info("GOOT", s.msg_pick_day);
+                    return;
+                }
+                if let Some(next) = next_weekly_time(
+                    &self.settings.weekly_days,
+                    self.settings.weekly_hour,
+                    self.settings.weekly_minute,
+                ) {
+                    self.start_task(4, Some(next), String::new());
+                }
+            }
+            Tab::About => {}
+        }
+    }
+
+    fn sync_timer_status(&mut self) {
+        let mut st = self.timer.lock().unwrap();
+        if st.just_stopped_non_weekly {
+            st.just_stopped_non_weekly = false;
+            drop(st);
+            self.stop_task();
+            return;
+        }
+        if st.running {
+            self.status_is_running = true;
+            if st.mode == 3 {
+                let s = i18n::strings(self.settings.is_english);
+                self.status_text = format!("{}: {}", s.watching, st.target_process);
+            } else if let Some(target) = st.target_time {
+                let rem = (target - Local::now()).num_seconds().max(0);
+                let days = rem / 86400;
+                let h = (rem % 86400) / 3600;
+                let m = (rem % 3600) / 60;
+                let sec = rem % 60;
+                let s = i18n::strings(self.settings.is_english);
+                self.status_text = if st.mode == 4 && days > 0 {
+                    format!("{}: {days}.{h:02}:{m:02}:{sec:02}", s.remaining)
+                } else {
+                    format!("{}: {h:02}:{m:02}:{sec:02}", s.remaining)
+                };
+            }
+        }
+    }
+}
+
+impl eframe::App for GootApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        }
+
+        self.handle_tray_events(ctx);
+        self.poll_update_result(ctx);
+        self.sync_timer_status();
+        ctx.request_repaint_after(Duration::from_secs(1));
+
+        let s = i18n::strings(self.settings.is_english);
+        let en = self.settings.is_english;
+        let on_about = self.tab == Tab::About;
+
+        // 1. Left Dark Sidebar Navigation
+        egui::SidePanel::left("sidebar")
+            .exact_width(176.0)
+            .resizable(false)
+            .frame(egui::Frame::NONE.fill(SIDEBAR_BG).inner_margin(egui::Margin::symmetric(12, 16)))
+            .show(ctx, |ui| {
+                // Brand Header
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("GOOT").size(20.0).strong().color(Color32::WHITE));
+                    egui::Frame::NONE
+                        .fill(SIDEBAR_ACTIVE)
+                        .corner_radius(4.0_f32)
+                        .inner_margin(egui::Margin::symmetric(6, 2))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(format!("v{APP_VERSION}")).size(10.5).color(SIDEBAR_TEXT));
+                        });
+                });
+                ui.label(RichText::new("Get Off On Time").size(11.0).color(SIDEBAR_MUTED));
+                ui.add_space(18.0);
+
+                // Mode Nav Items
+                for (tab, label, accent) in [
+                    (Tab::Countdown, s.tab_countdown, Color32::from_rgb(20, 184, 166)),
+                    (Tab::Schedule, s.tab_schedule, Color32::from_rgb(59, 130, 246)),
+                    (Tab::Weekly, s.tab_weekly, Color32::from_rgb(168, 85, 247)),
+                    (Tab::Process, s.tab_process, Color32::from_rgb(245, 158, 11)),
+                ] {
+                    if sidebar_item(ui, self.tab == tab, label, accent) {
+                        self.try_switch_tab(tab, s.msg_running_tab);
+                    }
+                    ui.add_space(4.0);
+                }
+
+                ui.add_space(8.0);
+                ui.separator();
+                ui.add_space(8.0);
+                if sidebar_item(ui, self.tab == Tab::About, s.tab_about, Color32::from_rgb(148, 163, 184)) {
+                    self.try_switch_tab(Tab::About, s.msg_running_tab);
+                }
+
+                // Footer: Language + Live Clock
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    ui.horizontal(|ui| {
+                        let flag = if en { self.tex_us.as_ref() } else { self.tex_vn.as_ref() };
+                        if let Some(tex) = flag {
+                            ui.image((tex.id(), Vec2::new(22.0, 14.0)));
+                        }
+                        let lang_btn = egui::Button::new(
+                            RichText::new(if en { "English" } else { "Tiếng Việt" })
+                                .size(12.0)
+                                .color(SIDEBAR_TEXT),
+                        )
+                        .fill(SIDEBAR_ACTIVE)
+                        .corner_radius(6.0_f32);
+                        if ui.add(lang_btn).clicked() {
+                            self.settings.is_english = !self.settings.is_english;
+                            settings::save(&self.settings);
+                            let ns = i18n::strings(self.settings.is_english);
+                            self.mnu_open.set_text(ns.tray_open);
+                            self.mnu_exit.set_text(ns.tray_exit);
+                            self.timer.lock().unwrap().is_english = self.settings.is_english;
+                            if !self.status_is_running {
+                                self.status_text = ns.ready.to_string();
+                            }
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(Local::now().format("%H:%M:%S").to_string())
+                            .size(18.0)
+                            .monospace()
+                            .strong()
+                            .color(Color32::WHITE),
+                    );
+                });
+            });
+
+        // 2. Bottom Unified Action Bar (only on action tabs, never overlaps!)
+        if !on_about {
+            egui::TopBottomPanel::bottom("action_bar")
+                .frame(
+                    egui::Frame::NONE
+                        .fill(BG_CARD)
+                        .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
+                        .inner_margin(egui::Margin::symmetric(18, 12)),
+                )
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        // Left: Power Action + Inline Password Lock
+                        ui.vertical(|ui| {
+                            ui.add_enabled_ui(!self.status_is_running, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(s.action_label).size(12.0).color(TEXT_MUTED));
+                                    egui::ComboBox::from_id_salt("action_combo")
+                                        .selected_text(i18n::action_name(en, self.settings.action))
+                                        .width(120.0)
+                                        .show_ui(ui, |ui| {
+                                            for act in PowerAction::ALL {
+                                                if ui
+                                                    .selectable_value(
+                                                        &mut self.settings.action,
+                                                        act,
+                                                        i18n::action_name(en, act),
+                                                    )
+                                                    .changed()
+                                                {
+                                                    settings::save(&self.settings);
+                                                }
+                                            }
+                                        });
+                                });
+                                ui.add_space(4.0);
+                                ui.horizontal(|ui| {
+                                    if ui.checkbox(&mut self.settings.use_password, s.use_password).changed() {
+                                        settings::save(&self.settings);
+                                    }
+                                    if self.settings.use_password {
+                                        let hint = if !self.settings.password_hash.is_empty() {
+                                            "••••••"
+                                        } else {
+                                            ""
+                                        };
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.password_input)
+                                                .password(true)
+                                                .hint_text(hint)
+                                                .desired_width(120.0),
+                                        );
+                                    }
+                                });
+                            });
+                        });
+
+                        // Right: Primary Start/Schedule OR Red Stop button (never both!)
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let (btn_text, btn_color) = if self.status_is_running {
+                                (s.btn_stop_now, Color32::from_rgb(220, 38, 38))
+                            } else {
+                                active_tab_button_style(self.tab, s)
+                            };
+                            if colored_button(ui, btn_text, btn_color, Vec2::new(150.0, 42.0)).clicked() {
+                                if self.status_is_running {
+                                    if self.settings.use_password {
+                                        self.auth_input.clear();
+                                        self.pending_auth = Some(AuthPurpose::StopTask);
+                                    } else {
+                                        self.stop_task();
+                                    }
+                                } else {
+                                    self.trigger_active_start();
+                                }
+                            }
+                        });
+                    });
+                });
+        }
+
+        // 3. Right Main Workspace
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(BG_CANVAS).inner_margin(egui::Margin::same(18)))
+            .show(ctx, |ui| {
+                // Header: Title + Status Pill
+                ui.horizontal(|ui| {
+                    let (title, subtitle) = tab_header(self.tab, s, en);
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(title).size(18.0).strong().color(TEXT_PRIMARY));
+                        ui.label(RichText::new(subtitle).size(12.0).color(TEXT_MUTED));
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (dot_col, pill_bg, txt_col) = if self.status_is_running {
+                            (
+                                Color32::from_rgb(220, 38, 38),
+                                Color32::from_rgb(254, 226, 226),
+                                Color32::from_rgb(185, 28, 28),
+                            )
+                        } else {
+                            (
+                                Color32::from_rgb(16, 185, 129),
+                                Color32::from_rgb(209, 250, 229),
+                                Color32::from_rgb(4, 120, 87),
+                            )
+                        };
+                        egui::Frame::NONE
+                            .fill(pill_bg)
+                            .corner_radius(12.0_f32)
+                            .inner_margin(egui::Margin::symmetric(10, 4))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new("●").size(10.0).color(dot_col));
+                                    ui.label(RichText::new(&self.status_text).size(12.0).strong().color(txt_col));
+                                });
+                            });
+                    });
+                });
+
+                ui.add_space(14.0);
+
+                // Elevated Workspace Card
+                egui::Frame::NONE
+                    .fill(BG_CARD)
+                    .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
+                    .corner_radius(12.0_f32)
+                    .inner_margin(egui::Margin::same(20))
+                    .show(ui, |ui| {
+                        ui.set_min_size(ui.available_size());
+                        match self.tab {
+                            Tab::Countdown => {
+                                ui.add_enabled_ui(!self.status_is_running, |ui| {
+                                    ui.add_space(16.0);
+                                    centered_time_row(
+                                        ui,
+                                        &mut self.cd_h,
+                                        99,
+                                        &mut self.cd_m,
+                                        59,
+                                        Some((&mut self.cd_s, 59)),
+                                        en,
+                                    );
+                                    ui.add_space(20.0);
+                                    ui.horizontal(|ui| {
+                                        let pad = ((ui.available_width() - 252.0) / 2.0).max(0.0);
+                                        ui.add_space(pad);
+                                        for (label, mins) in [("15m", 15), ("30m", 30), ("1h", 60), ("2h", 120)] {
+                                            let pill = egui::Button::new(RichText::new(label).size(12.0).color(TEXT_PRIMARY))
+                                                .fill(BG_SUBTLE)
+                                                .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
+                                                .corner_radius(14.0_f32)
+                                                .min_size(Vec2::new(56.0, 28.0));
+                                            if ui.add(pill).clicked() {
+                                                self.cd_h = mins / 60;
+                                                self.cd_m = mins % 60;
+                                                self.cd_s = 0;
+                                            }
+                                        }
+                                    });
+                                });
+                            }
+                            Tab::Schedule => {
+                                ui.add_enabled_ui(!self.status_is_running, |ui| {
+                                    ui.add_space(28.0);
+                                    centered_time_row(
+                                        ui,
+                                        &mut self.sch_h,
+                                        23,
+                                        &mut self.sch_m,
+                                        59,
+                                        Some((&mut self.sch_s, 59)),
+                                        en,
+                                    );
+                                    ui.add_space(16.0);
+                                    ui.vertical_centered(|ui| {
+                                        let note = if en {
+                                            "If the selected time has passed today, it schedules for tomorrow."
+                                        } else {
+                                            "Nếu mốc giờ đã qua trong ngày, lịch sẽ tự đặt sang ngày mai."
+                                        };
+                                        ui.label(RichText::new(note).size(12.0).color(TEXT_MUTED));
+                                    });
+                                });
+                            }
+                            Tab::Weekly => {
+                                ui.add_enabled_ui(!self.status_is_running, |ui| {
+                                    // 7 Horizontal Day Pills
+                                    let short_days = if en {
+                                        ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+                                    } else {
+                                        ["CN", "T2", "T3", "T4", "T5", "T6", "T7"]
+                                    };
+                                    ui.horizontal(|ui| {
+                                        let total_w = 7.0 * 54.0 + 6.0 * 6.0;
+                                        let pad = ((ui.available_width() - total_w) / 2.0).max(0.0);
+                                        ui.add_space(pad);
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        for (i, label) in short_days.iter().enumerate() {
+                                            let on = self.settings.weekly_days[i];
+                                            let accent = Color32::from_rgb(124, 58, 237);
+                                            let txt = if on {
+                                                RichText::new(*label).color(Color32::WHITE).strong()
+                                            } else {
+                                                RichText::new(*label).color(TEXT_PRIMARY)
+                                            };
+                                            let pill = egui::Button::new(txt)
+                                                .fill(if on { accent } else { BG_SUBTLE })
+                                                .stroke(egui::Stroke::new(1.0_f32, if on { accent } else { BORDER_SUBTLE }))
+                                                .corner_radius(8.0_f32)
+                                                .min_size(Vec2::new(54.0, 32.0));
+                                            if ui.add(pill).clicked() {
+                                                self.settings.weekly_days[i] = !on;
+                                            }
+                                        }
+                                    });
+
+                                    ui.add_space(8.0);
+                                    ui.horizontal(|ui| {
+                                        let pad = ((ui.available_width() - 160.0) / 2.0).max(0.0);
+                                        ui.add_space(pad);
+                                        let all_on = self.settings.weekly_days.iter().all(|&d| d);
+                                        let all_btn = egui::Button::new(RichText::new(s.select_all).size(11.5))
+                                            .fill(BG_SUBTLE)
+                                            .corner_radius(10.0_f32);
+                                        if ui.add(all_btn).clicked() {
+                                            self.settings.weekly_days = [!all_on; 7];
+                                        }
+                                        let mf_label = if en { "Mon-Fri" } else { "T2-T6" };
+                                        let mf_btn = egui::Button::new(RichText::new(mf_label).size(11.5))
+                                            .fill(BG_SUBTLE)
+                                            .corner_radius(10.0_f32);
+                                        if ui.add(mf_btn).clicked() {
+                                            self.settings.weekly_days = [false, true, true, true, true, true, false];
+                                        }
+                                    });
+
+                                    ui.add_space(16.0);
+                                    let mut h = self.settings.weekly_hour as i32;
+                                    let mut m = self.settings.weekly_minute as i32;
+                                    centered_time_row(ui, &mut h, 23, &mut m, 59, None, en);
+                                    self.settings.weekly_hour = h as u32;
+                                    self.settings.weekly_minute = m as u32;
+                                });
+                            }
+                            Tab::Process => {
+                                ui.add_enabled_ui(!self.status_is_running, |ui| {
+                                    ui.add_space(20.0);
+                                    ui.label(RichText::new(s.process_hint).color(TEXT_MUTED));
+                                    ui.add_space(10.0);
+                                    ui.horizontal(|ui| {
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.process_input)
+                                                .desired_width(235.0),
+                                        );
+                                        egui::ComboBox::from_id_salt("proc_pick")
+                                            .selected_text(s.pick_process)
+                                            .width(155.0)
+                                            .show_ui(ui, |ui| {
+                                                if self.running_processes.is_empty() {
+                                                    self.running_processes = process_watch::list_running_processes();
+                                                }
+                                                for name in &self.running_processes {
+                                                    if ui.selectable_label(false, name).clicked() {
+                                                        self.process_input = name.clone();
+                                                    }
+                                                }
+                                            });
+                                        if ui.button("↻").clicked() {
+                                            self.running_processes = process_watch::list_running_processes();
+                                        }
+                                    });
+                                    ui.add_space(16.0);
+                                    let note = if en {
+                                        "Action triggers immediately when this process is detected."
+                                    } else {
+                                        "Hành động sẽ kích hoạt ngay khi phát hiện tiến trình này chạy."
+                                    };
+                                    ui.label(RichText::new(note).size(12.0).color(TEXT_MUTED));
+                                });
+                            }
+                            Tab::About => {
+                                ui.vertical_centered(|ui| {
+                                    ui.add_space(8.0);
+                                    ui.label(
+                                        RichText::new("GOOT - Get Off On Time")
+                                            .strong()
+                                            .size(20.0)
+                                            .color(TEXT_PRIMARY),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!("{} {}", s.version_prefix, APP_VERSION))
+                                            .color(TEXT_MUTED)
+                                            .size(13.0),
+                                    );
+                                    ui.add_space(14.0);
+                                    ui.hyperlink_to(s.homepage, "https://github.com/toanbbpro/GOOT");
+                                    ui.hyperlink_to(s.author, "https://www.facebook.com/toanbb.pro/");
+                                    ui.add_space(22.0);
+                                    let pad = ((ui.available_width() - 372.0) / 2.0).max(0.0);
+                                    ui.horizontal(|ui| {
+                                        ui.add_space(pad);
+                                        if colored_button_dark_text(
+                                            ui,
+                                            s.donate,
+                                            Color32::from_rgb(250, 204, 21),
+                                            Vec2::new(180.0, 38.0),
+                                        )
+                                        .clicked()
+                                        {
+                                            self.show_donate = true;
+                                        }
+                                        ui.add_space(12.0);
+                                        let upd_label = if self.checking_update {
+                                            s.checking
+                                        } else {
+                                            s.check_update
+                                        };
+                                        ui.add_enabled_ui(!self.checking_update, |ui| {
+                                            if colored_button(
+                                                ui,
+                                                upd_label,
+                                                Color32::from_rgb(13, 148, 136),
+                                                Vec2::new(180.0, 38.0),
+                                            )
+                                            .clicked()
+                                            {
+                                                self.start_update_check(false);
+                                            }
+                                        });
+                                    });
+                                });
+                                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                                    ui.add_enabled_ui(!self.status_is_running, |ui| {
+                                        if ui.checkbox(&mut self.startup_enabled, s.start_with_win).changed() {
+                                            let _ = settings::set_startup(self.startup_enabled);
+                                        }
+                                    });
+                                });
+                            }
+                        }
+                    });
+            });
+
+        // Password modal
+        if let Some(purpose) = self.pending_auth {
+            egui::Window::new("GOOT")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.label(s.msg_enter_pass);
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut self.auth_input)
+                            .password(true)
+                            .desired_width(220.0),
+                    );
+                    resp.request_focus();
+                    let submitted = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    ui.horizontal(|ui| {
+                        if ui.button(s.ok).clicked() || submitted {
+                            if settings::verify_password(&self.auth_input, &self.settings.password_hash) {
+                                self.pending_auth = None;
+                                self.auth_input.clear();
+                                match purpose {
+                                    AuthPurpose::StopTask => self.stop_task(),
+                                    AuthPurpose::ExitApp => {
+                                        self.allow_exit = true;
+                                        ctx.send_viewport_cmd(ViewportCommand::Close);
+                                    }
+                                }
+                            } else {
+                                show_info("GOOT", s.msg_wrong_pass);
+                            }
+                        }
+                        if ui.button(s.cancel).clicked() {
+                            self.pending_auth = None;
+                            self.auth_input.clear();
+                        }
+                    });
+                });
+        }
+
+        // Donate modal
+        if self.show_donate {
+            egui::Window::new("Donate")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.vertical_centered(|ui| {
+                        if let Some(tex) = &self.tex_qr {
+                            ui.image((tex.id(), Vec2::new(220.0, 220.0)));
+                        }
+                        ui.add_space(6.0);
+                        ui.label(RichText::new("TP BANK: 03024836402\nContent: Buy coffee").strong());
+                        ui.add_space(6.0);
+                        if ui.button(s.close).clicked() {
+                            self.show_donate = false;
+                        }
+                    });
+                });
+        }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        settings::save(&self.settings);
+    }
+}
+
+impl GootApp {
+    fn try_switch_tab(&mut self, tab: Tab, running_msg: &str) {
+        if self.status_is_running
+            && tab != Tab::About
+            && (tab as u8) != self.timer.lock().unwrap().mode
+        {
+            show_info("GOOT", running_msg);
+        } else {
+            self.tab = tab;
+        }
+    }
+}
+
+fn sidebar_item(ui: &mut egui::Ui, active: bool, label: &str, accent: Color32) -> bool {
+    let text = if active {
+        RichText::new(label).size(13.5).strong().color(Color32::WHITE)
+    } else {
+        RichText::new(label).size(13.5).color(SIDEBAR_TEXT)
+    };
+    let btn = egui::Button::new(text)
+        .fill(if active { SIDEBAR_ACTIVE } else { Color32::TRANSPARENT })
+        .stroke(if active {
+            egui::Stroke::new(1.0_f32, accent)
+        } else {
+            egui::Stroke::NONE
+        })
+        .corner_radius(8.0_f32)
+        .min_size(Vec2::new(152.0, 34.0));
+    ui.add(btn).clicked()
+}
+
+fn tab_header(tab: Tab, s: &i18n::Strings, en: bool) -> (&'static str, &'static str) {
+    match (tab, en) {
+        (Tab::Countdown, true) => (s.tab_countdown, "Run power action after a countdown timer"),
+        (Tab::Countdown, false) => (s.tab_countdown, "Thực hiện hành động sau khi hết thời gian đếm ngược"),
+        (Tab::Schedule, true) => (s.tab_schedule, "Run power action at a specific time of day"),
+        (Tab::Schedule, false) => (s.tab_schedule, "Tự động thực hiện hành động vào đúng mốc giờ đã chọn"),
+        (Tab::Weekly, true) => (s.tab_weekly, "Repeat automatically on selected days of the week"),
+        (Tab::Weekly, false) => (s.tab_weekly, "Lặp lại tự động theo các ngày trong tuần đã chọn"),
+        (Tab::Process, true) => (s.tab_process, "Trigger power action when a target app opens"),
+        (Tab::Process, false) => (s.tab_process, "Kích hoạt hành động ngay khi ứng dụng được mở"),
+        (Tab::About, true) => (s.tab_about, "App info, startup settings, and updates"),
+        (Tab::About, false) => (s.tab_about, "Thông tin phần mềm, khởi động cùng Windows và cập nhật"),
+    }
+}
+
+fn spawn_timer_thread(timer: Arc<Mutex<TimerState>>) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(1));
+        let mut action_to_run: Option<PowerAction> = None;
+        let mut balloon_msg: Option<String> = None;
+
+        {
+            let mut st = timer.lock().unwrap();
+            if !st.running {
+                continue;
+            }
+            if st.mode == 3 {
+                if process_watch::is_process_running(&st.target_process) {
+                    st.running = false;
+                    st.mode = 0;
+                    st.just_stopped_non_weekly = true;
+                    action_to_run = Some(st.action);
+                }
+            } else if let Some(target) = st.target_time {
+                let rem = (target - Local::now()).num_seconds();
+                if rem <= 0 {
+                    let is_weekly = st.mode == 4;
+                    if !is_weekly {
+                        st.running = false;
+                        st.mode = 0;
+                        st.target_time = None;
+                        st.just_stopped_non_weekly = true;
+                    } else {
+                        st.target_time = next_weekly_time(&st.weekly_days, st.weekly_hour, st.weekly_minute);
+                        st.warned_30s = false;
+                    }
+                    action_to_run = Some(st.action);
+                } else if rem <= 30 && !st.warned_30s {
+                    st.warned_30s = true;
+                    let s = i18n::strings(st.is_english);
+                    balloon_msg = Some(format!(
+                        "{} {}",
+                        i18n::action_name(st.is_english, st.action),
+                        s.msg_in_30s
+                    ));
+                }
+            }
+        }
+
+        if let Some(msg) = balloon_msg {
+            power::show_balloon("GOOT", &msg);
+        }
+        if let Some(act) = action_to_run {
+            let _ = power::execute(act);
+        }
+    });
+}
+
+fn next_weekly_time(days: &[bool; 7], hour: u32, minute: u32) -> Option<DateTime<Local>> {
+    let now = Local::now();
+    let time = NaiveTime::from_hms_opt(hour, minute, 0)?;
+    let mut check = now.date_naive();
+    for i in 0..8 {
+        let dt = check.and_time(time).and_local_timezone(Local).single()?;
+        if i == 0 && dt < now {
+            check = check.succ_opt()?;
+            continue;
+        }
+        let weekday_idx = dt.weekday().num_days_from_sunday() as usize;
+        if days[weekday_idx] {
+            return Some(dt);
+        }
+        check = check.succ_opt()?;
+    }
+    None
+}
+
+fn active_tab_button_style(tab: Tab, s: &i18n::Strings) -> (&'static str, Color32) {
+    match tab {
+        Tab::Countdown => (s.btn_start_cd, Color32::from_rgb(13, 148, 136)),
+        Tab::Schedule => (s.btn_start_time, Color32::from_rgb(37, 99, 235)),
+        Tab::Weekly => (s.btn_start_weekly, Color32::from_rgb(124, 58, 237)),
+        Tab::Process => (s.btn_start_process, Color32::from_rgb(217, 119, 6)),
+        Tab::About => (s.btn_start_cd, Color32::GRAY),
+    }
+}
+
+fn centered_time_row(
+    ui: &mut egui::Ui,
+    h: &mut i32,
+    h_max: i32,
+    m: &mut i32,
+    m_max: i32,
+    sec: Option<(&mut i32, i32)>,
+    is_english: bool,
+) {
+    let box_w = 78.0;
+    let colon_w = 14.0;
+    let total_w = if sec.is_some() {
+        box_w * 3.0 + colon_w * 2.0 + 16.0
+    } else {
+        box_w * 2.0 + colon_w + 8.0
+    };
+    let pad = ((ui.available_width() - total_w) / 2.0).max(0.0);
+    let (lh, lm, ls) = if is_english {
+        ("Hours", "Mins", "Secs")
+    } else {
+        ("Giờ", "Phút", "Giây")
+    };
+    ui.horizontal(|ui| {
+        ui.add_space(pad);
+        time_spinner(ui, h, h_max, box_w, lh);
+        ui.label(RichText::new(":").size(26.0).strong().color(TEXT_MUTED));
+        time_spinner(ui, m, m_max, box_w, lm);
+        if let Some((s_val, s_max)) = sec {
+            ui.label(RichText::new(":").size(26.0).strong().color(TEXT_MUTED));
+            time_spinner(ui, s_val, s_max, box_w, ls);
+        }
+    });
+}
+
+fn time_spinner(ui: &mut egui::Ui, val: &mut i32, max: i32, width: f32, unit: &str) {
+    ui.vertical(|ui| {
+        ui.set_width(width);
+        ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+            let arrow_btn = |label: &str| {
+                egui::Button::new(RichText::new(label).size(11.0).color(TEXT_MUTED))
+                    .fill(BG_SUBTLE)
+                    .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
+                    .corner_radius(6.0_f32)
+            };
+            if ui.add_sized([width, 22.0], arrow_btn("▲")).clicked() {
+                *val = if *val >= max { 0 } else { *val + 1 };
+            }
+            egui::Frame::NONE
+                .fill(BG_SUBTLE)
+                .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
+                .corner_radius(8.0_f32)
+                .show(ui, |ui| {
+                    ui.add_sized(
+                        [width, 40.0],
+                        egui::DragValue::new(val)
+                            .range(-1..=(max + 1))
+                            .speed(0.15)
+                            .custom_formatter(|n, _| format!("{:02}", (n as i32).clamp(0, max))),
+                    );
+                });
+            if *val > max {
+                *val = 0;
+            } else if *val < 0 {
+                *val = max;
+            }
+            if ui.add_sized([width, 22.0], arrow_btn("▼")).clicked() {
+                *val = if *val <= 0 { max } else { *val - 1 };
+            }
+            ui.label(RichText::new(unit).size(11.0).color(TEXT_MUTED));
+        });
+    });
+}
+
+fn colored_button(ui: &mut egui::Ui, text: &str, color: Color32, size: Vec2) -> egui::Response {
+    ui.add_sized(
+        size,
+        egui::Button::new(RichText::new(text).color(Color32::WHITE).strong())
+            .fill(color)
+            .corner_radius(8.0_f32),
+    )
+}
+
+fn colored_button_dark_text(ui: &mut egui::Ui, text: &str, color: Color32, size: Vec2) -> egui::Response {
+    ui.add_sized(
+        size,
+        egui::Button::new(RichText::new(text).color(Color32::BLACK).strong())
+            .fill(color)
+            .corner_radius(8.0_f32),
+    )
+}
+
+fn restore_window(ctx: &egui::Context) {
+    ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+    ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+    ctx.send_viewport_cmd(ViewportCommand::Focus);
+}
+
+fn show_info(title: &str, msg: &str) {
+    rfd::MessageDialog::new()
+        .set_title(title)
+        .set_description(msg)
+        .set_buttons(rfd::MessageButtons::Ok)
+        .show();
+}
+
+fn load_texture(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<TextureHandle> {
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    let color_image = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+    Some(ctx.load_texture(name, color_image, egui::TextureOptions::LINEAR))
+}
