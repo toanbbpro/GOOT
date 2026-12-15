@@ -101,6 +101,7 @@ pub struct GootApp {
     _tray: Option<TrayIcon>,
     mnu_open: MenuItem,
     mnu_exit: MenuItem,
+    exit_rx: std::sync::mpsc::Receiver<()>,
 }
 
 impl GootApp {
@@ -128,6 +129,32 @@ impl GootApp {
                 .build()
                 .ok()
         });
+
+        let (exit_tx, exit_rx) = std::sync::mpsc::channel();
+        let tray_ctx = cc.egui_ctx.clone();
+        TrayIconEvent::set_event_handler(Some(move |ev: TrayIconEvent| {
+            if matches!(
+                ev,
+                TrayIconEvent::DoubleClick {
+                    button: MouseButton::Left,
+                    ..
+                }
+            ) {
+                restore_window(&tray_ctx);
+            }
+        }));
+
+        let open_id = mnu_open.id().clone();
+        let exit_id = mnu_exit.id().clone();
+        let menu_ctx = cc.egui_ctx.clone();
+        MenuEvent::set_event_handler(Some(move |ev: MenuEvent| {
+            if ev.id == open_id {
+                restore_window(&menu_ctx);
+            } else if ev.id == exit_id {
+                let _ = exit_tx.send(());
+                restore_window(&menu_ctx);
+            }
+        }));
 
         let timer = Arc::new(Mutex::new(TimerState {
             action: settings.action,
@@ -169,6 +196,7 @@ impl GootApp {
             _tray: tray,
             mnu_open,
             mnu_exit,
+            exit_rx,
         };
 
         if app.settings.is_weekly_active && app.settings.weekly_days.iter().any(|&d| d) {
@@ -235,30 +263,14 @@ impl GootApp {
     }
 
     fn handle_tray_events(&mut self, ctx: &egui::Context) {
-        while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
-            if matches!(
-                ev,
-                TrayIconEvent::DoubleClick { .. }
-                    | TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        ..
-                    }
-            ) {
+        while self.exit_rx.try_recv().is_ok() {
+            if self.status_is_running && self.settings.use_password {
                 restore_window(ctx);
-            }
-        }
-        while let Ok(ev) = MenuEvent::receiver().try_recv() {
-            if ev.id == self.mnu_open.id() {
-                restore_window(ctx);
-            } else if ev.id == self.mnu_exit.id() {
-                if self.status_is_running && self.settings.use_password {
-                    restore_window(ctx);
-                    self.auth_input.clear();
-                    self.pending_auth = Some(AuthPurpose::ExitApp);
-                } else {
-                    self.allow_exit = true;
-                    ctx.send_viewport_cmd(ViewportCommand::Close);
-                }
+                self.auth_input.clear();
+                self.pending_auth = Some(AuthPurpose::ExitApp);
+            } else {
+                self.allow_exit = true;
+                ctx.send_viewport_cmd(ViewportCommand::Close);
             }
         }
     }
@@ -415,6 +427,9 @@ impl eframe::App for GootApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        }
+        if ctx.input(|i| i.viewport().minimized == Some(true)) {
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         }
 
@@ -1135,6 +1150,7 @@ fn restore_window(ctx: &egui::Context) {
     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
     ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
     ctx.send_viewport_cmd(ViewportCommand::Focus);
+    ctx.request_repaint();
 }
 
 fn show_info(title: &str, msg: &str) {
