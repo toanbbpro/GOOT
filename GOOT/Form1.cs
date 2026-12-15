@@ -71,6 +71,7 @@ namespace GOOT
         private bool _isEnglish = false;
         private bool _warned = false; // Đã hiện cảnh báo 30 giây chưa
         private bool _allowExit = false;
+        private bool _securityExpanded = false;
 
         // Chiều cao (logic, 96 DPI) của phần bảo mật khi mở rộng
         private const int SecurityHeight = 150;
@@ -269,49 +270,19 @@ namespace GOOT
                 cboProcessName.Text = text;
             };
 
-            btnToggleSecurity.Click += (s, e) => SetSecurityVisible(!grpSecurity.Visible);
+            tabControl.SelectedIndexChanged += (s, e) => SyncLayout();
+            btnToggleSecurity.Click += (s, e) => { _securityExpanded = !_securityExpanded; SyncLayout(); };
 
-            btnStartCountdown.Click += (s, e) =>
+            btnStartCountdown.Click += (s, e) => StartCountdown();
+            btnStartTime.Click += (s, e) => StartScheduledTime();
+            btnStartProcess.Click += (s, e) => StartProcessWatch();
+            btnStartWeekly.Click += (s, e) => StartWeeklyClick();
+
+            btnCancel.Click += (s, e) =>
             {
-                TimeSpan span = new TimeSpan((int)numHoursCD.Value, (int)numMinutesCD.Value, (int)numSecondsCD.Value);
-                if (span <= TimeSpan.Zero)
-                {
-                    MessageBox.Show(_isEnglish ? "Please set a countdown greater than 00:00:00." : "Vui lòng đặt thời gian đếm ngược lớn hơn 00:00:00.", "GOOT");
-                    return;
-                }
-                _targetTime = DateTime.Now + span;
-                StartSystem(1, AtText(_targetTime));
+                if (_isRunning) BtnCancel_Click(s, e);
+                else TriggerActiveStart();
             };
-
-            btnStartTime.Click += (s, e) =>
-            {
-                DateTime now = DateTime.Now;
-                DateTime selected = new DateTime(now.Year, now.Month, now.Day, (int)numHoursTime.Value, (int)numMinutesTime.Value, (int)numSecondsTime.Value);
-                if (selected < now) selected = selected.AddDays(1);
-                _targetTime = selected;
-                StartSystem(2, AtText(_targetTime));
-            };
-
-            btnStartProcess.Click += (s, e) =>
-            {
-                string name = cboProcessName.Text.Trim().ToLower();
-                if (name.EndsWith(".exe")) name = name[..^4];
-                if (name.Length == 0) return;
-                _targetProcessName = name;
-                StartSystem(3, (_isEnglish ? "Watching: " : "Đang canh: ") + _targetProcessName);
-            };
-
-            btnStartWeekly.Click += (s, e) =>
-            {
-                if (chkListDays.CheckedItems.Count == 0)
-                {
-                    MessageBox.Show(_isEnglish ? "Please select at least one day." : "Vui lòng chọn ít nhất một ngày.");
-                    return;
-                }
-                StartWeekly();
-            };
-
-            btnCancel.Click += BtnCancel_Click;
             btnDonate.Click += (s, e) => ShowDonationDialog();
             btnCheckUpdate.Click += async (s, e) => await CheckForUpdateAsync(silent: false);
             Shown += async (s, e) => { if (!_isRunning) await CheckForUpdateAsync(silent: true); };
@@ -469,13 +440,102 @@ namespace GOOT
             _ => null
         };
 
-        private void SetSecurityVisible(bool show)
+        private void StartCountdown()
         {
-            if (grpSecurity.Visible != show)
+            TimeSpan span = new TimeSpan((int)numHoursCD.Value, (int)numMinutesCD.Value, (int)numSecondsCD.Value);
+            if (span <= TimeSpan.Zero)
             {
-                grpSecurity.Visible = show;
-                Height += (show ? 1 : -1) * LogicalToDeviceUnits(SecurityHeight);
+                MessageBox.Show(_isEnglish ? "Please set a countdown greater than 00:00:00." : "Vui lòng đặt thời gian đếm ngược lớn hơn 00:00:00.", "GOOT");
+                return;
             }
+            _targetTime = DateTime.Now + span;
+            StartSystem(1, AtText(_targetTime));
+        }
+
+        private void StartScheduledTime()
+        {
+            DateTime now = DateTime.Now;
+            DateTime selected = new DateTime(now.Year, now.Month, now.Day, (int)numHoursTime.Value, (int)numMinutesTime.Value, (int)numSecondsTime.Value);
+            if (selected < now) selected = selected.AddDays(1);
+            _targetTime = selected;
+            StartSystem(2, AtText(_targetTime));
+        }
+
+        private void StartProcessWatch()
+        {
+            string name = cboProcessName.Text.Trim().ToLower();
+            if (name.EndsWith(".exe")) name = name[..^4];
+            if (name.Length == 0) return;
+            _targetProcessName = name;
+            StartSystem(3, (_isEnglish ? "Watching: " : "Đang canh: ") + _targetProcessName);
+        }
+
+        private void StartWeeklyClick()
+        {
+            if (chkListDays.CheckedItems.Count == 0)
+            {
+                MessageBox.Show(_isEnglish ? "Please select at least one day." : "Vui lòng chọn ít nhất một ngày.");
+                return;
+            }
+            StartWeekly();
+        }
+
+        private Button? ActiveStartButton()
+        {
+            if (tabControl.SelectedTab == tabCountdown) return btnStartCountdown;
+            if (tabControl.SelectedTab == tabTime) return btnStartTime;
+            if (tabControl.SelectedTab == tabProcess) return btnStartProcess;
+            if (tabControl.SelectedTab == tabWeekly) return btnStartWeekly;
+            return null;
+        }
+
+        private void TriggerActiveStart()
+        {
+            if (tabControl.SelectedTab == tabCountdown) StartCountdown();
+            else if (tabControl.SelectedTab == tabTime) StartScheduledTime();
+            else if (tabControl.SelectedTab == tabProcess) StartProcessWatch();
+            else if (tabControl.SelectedTab == tabWeekly) StartWeeklyClick();
+        }
+
+        private void SyncLayout()
+        {
+            bool onAbout = tabControl.SelectedTab == tabAbout;
+            bool showSecurity = !onAbout && (_isRunning || _securityExpanded);
+
+            btnToggleSecurity.Visible = !onAbout;
+            lblAction.Visible = !onAbout;
+            cboAction.Visible = !onAbout;
+
+            if (grpSecurity.Visible != showSecurity)
+            {
+                grpSecurity.Visible = showSecurity;
+                Height += (showSecurity ? 1 : -1) * LogicalToDeviceUnits(SecurityHeight);
+            }
+
+            // Chỉ hiện nút Đặt lịch ở tab khi chưa chạy và không mở phần bảo mật
+            bool showTabStart = !_isRunning && !showSecurity;
+            btnStartCountdown.Visible = showTabStart;
+            btnStartTime.Visible = showTabStart;
+            btnStartProcess.Visible = showTabStart;
+            btnStartWeekly.Visible = showTabStart;
+
+            if (_isRunning)
+            {
+                btnCancel.Visible = true;
+                btnCancel.BackColor = Color.IndianRed;
+                btnCancel.Text = _isEnglish ? "STOP NOW" : "DỪNG NGAY";
+            }
+            else if (showSecurity && ActiveStartButton() is Button active)
+            {
+                btnCancel.Visible = true;
+                btnCancel.BackColor = active.BackColor;
+                btnCancel.Text = active.Text;
+            }
+            else
+            {
+                btnCancel.Visible = false;
+            }
+
             UpdateSecurityButtonText();
         }
 
@@ -550,6 +610,7 @@ namespace GOOT
             cboAction.Items.Clear();
             cboAction.Items.AddRange(_isEnglish ? ActionsEn : ActionsVn);
             cboAction.SelectedIndex = (int)_settings.Action;
+            SyncLayout();
         }
 
         private void RestoreFromTray()
@@ -619,7 +680,7 @@ namespace GOOT
             lblStatusLeft.Text = msg; lblStatusLeft.ForeColor = Color.Red;
 
             // Khóa Input bảo mật, hành động và Tab đang chạy
-            chkPassword.Enabled = txtPassword.Enabled = cboAction.Enabled = false;
+            chkPassword.Enabled = txtPassword.Enabled = cboAction.Enabled = btnToggleSecurity.Enabled = false;
             ToggleCurrentTabControls(TabForMode(mode), false);
 
             if (mode == 4)
@@ -632,7 +693,6 @@ namespace GOOT
 
             mainTimer.Start();
             UpdateLanguage();
-            SetSecurityVisible(true);
         }
 
         private void StopSystem()
@@ -640,7 +700,7 @@ namespace GOOT
             mainTimer.Stop(); _isRunning = false;
 
             // Mở lại Input bảo mật, hành động và Tab
-            chkPassword.Enabled = txtPassword.Enabled = cboAction.Enabled = true;
+            chkPassword.Enabled = txtPassword.Enabled = cboAction.Enabled = btnToggleSecurity.Enabled = true;
             ToggleCurrentTabControls(TabForMode(_mode), true);
             chkStartWithWindows.Enabled = true;
 
