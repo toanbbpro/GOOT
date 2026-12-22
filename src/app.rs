@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -69,7 +70,6 @@ pub struct GootApp {
     settings: AppSettings,
     startup_enabled: bool,
     tab: Tab,
-    allow_exit: bool,
 
     cd_h: i32,
     cd_m: i32,
@@ -95,13 +95,16 @@ pub struct GootApp {
     status_text: String,
     status_is_running: bool,
 
+    hwnd: Arc<AtomicIsize>,
+    allow_exit: Arc<AtomicBool>,
+    exit_requested: Arc<AtomicBool>,
+
     tex_vn: Option<TextureHandle>,
     tex_us: Option<TextureHandle>,
     tex_qr: Option<TextureHandle>,
     _tray: Option<TrayIcon>,
     mnu_open: MenuItem,
     mnu_exit: MenuItem,
-    exit_rx: std::sync::mpsc::Receiver<()>,
 }
 
 impl GootApp {
@@ -130,8 +133,12 @@ impl GootApp {
                 .ok()
         });
 
-        let (exit_tx, exit_rx) = std::sync::mpsc::channel();
+        let hwnd = Arc::new(AtomicIsize::new(find_app_hwnd()));
+        let allow_exit_flag = Arc::new(AtomicBool::new(false));
+        let exit_req_flag = Arc::new(AtomicBool::new(false));
+
         let tray_ctx = cc.egui_ctx.clone();
+        let tray_hwnd = Arc::clone(&hwnd);
         TrayIconEvent::set_event_handler(Some(move |ev: TrayIconEvent| {
             if matches!(
                 ev,
@@ -140,6 +147,7 @@ impl GootApp {
                     ..
                 }
             ) {
+                win32_restore(resolve_hwnd(&tray_hwnd));
                 restore_window(&tray_ctx);
             }
         }));
@@ -147,11 +155,16 @@ impl GootApp {
         let open_id = mnu_open.id().clone();
         let exit_id = mnu_exit.id().clone();
         let menu_ctx = cc.egui_ctx.clone();
+        let menu_hwnd = Arc::clone(&hwnd);
+        let menu_exit_req = Arc::clone(&exit_req_flag);
         MenuEvent::set_event_handler(Some(move |ev: MenuEvent| {
+            let h = resolve_hwnd(&menu_hwnd);
             if ev.id == open_id {
+                win32_restore(h);
                 restore_window(&menu_ctx);
             } else if ev.id == exit_id {
-                let _ = exit_tx.send(());
+                menu_exit_req.store(true, Ordering::Relaxed);
+                win32_restore(h);
                 restore_window(&menu_ctx);
             }
         }));
@@ -171,7 +184,6 @@ impl GootApp {
             settings,
             startup_enabled,
             tab: Tab::Countdown,
-            allow_exit: false,
             cd_h: 0,
             cd_m: 30,
             cd_s: 0,
@@ -190,13 +202,15 @@ impl GootApp {
             timer,
             status_text: s.ready.to_string(),
             status_is_running: false,
+            hwnd,
+            allow_exit: allow_exit_flag,
+            exit_requested: exit_req_flag,
             tex_vn,
             tex_us,
             tex_qr,
             _tray: tray,
             mnu_open,
             mnu_exit,
-            exit_rx,
         };
 
         if app.settings.is_weekly_active && app.settings.weekly_days.iter().any(|&d| d) {
@@ -248,7 +262,7 @@ impl GootApp {
                     if self.status_is_running {
                         show_info("GOOT", str_tbl.msg_update_stop_first);
                     } else if updater::download_and_apply(&info.download_url) {
-                        self.allow_exit = true;
+                        self.allow_exit.store(true, Ordering::Relaxed);
                         ctx.send_viewport_cmd(ViewportCommand::Close);
                     } else {
                         show_info("GOOT", str_tbl.msg_update_fail);
@@ -263,13 +277,14 @@ impl GootApp {
     }
 
     fn handle_tray_events(&mut self, ctx: &egui::Context) {
-        while self.exit_rx.try_recv().is_ok() {
+        if self.exit_requested.swap(false, Ordering::Relaxed) {
             if self.status_is_running && self.settings.use_password {
+                win32_restore(self.hwnd.load(Ordering::Relaxed));
                 restore_window(ctx);
                 self.auth_input.clear();
                 self.pending_auth = Some(AuthPurpose::ExitApp);
             } else {
-                self.allow_exit = true;
+                self.allow_exit.store(true, Ordering::Relaxed);
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
         }
@@ -425,11 +440,16 @@ impl GootApp {
 
 impl eframe::App for GootApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit {
+        let _ = resolve_hwnd(&self.hwnd);
+
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit.load(Ordering::Relaxed) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            win32_hide(self.hwnd.load(Ordering::Relaxed));
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         }
         if ctx.input(|i| i.viewport().minimized == Some(true)) {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            win32_hide(self.hwnd.load(Ordering::Relaxed));
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         }
 
@@ -851,9 +871,15 @@ impl eframe::App for GootApp {
                                 });
                                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                                     ui.add_enabled_ui(!self.status_is_running, |ui| {
-                                        if ui.checkbox(&mut self.startup_enabled, s.start_with_win).changed() {
-                                            let _ = settings::set_startup(self.startup_enabled);
-                                        }
+                                        ui.horizontal(|ui| {
+                                            if ui.checkbox(&mut self.startup_enabled, s.start_with_win).changed() {
+                                                let _ = settings::set_startup(self.startup_enabled);
+                                            }
+                                            ui.add_space(16.0);
+                                            if ui.checkbox(&mut self.settings.start_hidden, s.start_hidden).changed() {
+                                                settings::save(&self.settings);
+                                            }
+                                        });
                                     });
                                 });
                             }
@@ -884,7 +910,7 @@ impl eframe::App for GootApp {
                                 match purpose {
                                     AuthPurpose::StopTask => self.stop_task(),
                                     AuthPurpose::ExitApp => {
-                                        self.allow_exit = true;
+                                        self.allow_exit.store(true, Ordering::Relaxed);
                                         ctx.send_viewport_cmd(ViewportCommand::Close);
                                     }
                                 }
@@ -1144,6 +1170,50 @@ fn colored_button_dark_text(ui: &mut egui::Ui, text: &str, color: Color32, size:
             .fill(color)
             .corner_radius(8.0_f32),
     )
+}
+
+fn find_app_hwnd() -> isize {
+    let title = format!("GOOT - Get Off On Time (v{APP_VERSION})");
+    let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    let h = unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW(std::ptr::null(), wide.as_ptr())
+    };
+    if h.is_null() { 0 } else { h as isize }
+}
+
+fn resolve_hwnd(hwnd: &AtomicIsize) -> isize {
+    let mut h = hwnd.load(Ordering::Relaxed);
+    if h == 0 {
+        h = find_app_hwnd();
+        if h != 0 {
+            hwnd.store(h, Ordering::Relaxed);
+        }
+    }
+    h
+}
+
+fn win32_hide(hwnd: isize) {
+    if hwnd != 0 {
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
+                hwnd as _,
+                windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE,
+            );
+        }
+    }
+}
+
+fn win32_restore(hwnd: isize) {
+    if hwnd != 0 {
+        unsafe {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
+            };
+            ShowWindow(hwnd as _, SW_RESTORE);
+            ShowWindow(hwnd as _, SW_SHOW);
+            SetForegroundWindow(hwnd as _);
+        }
+    }
 }
 
 fn restore_window(ctx: &egui::Context) {

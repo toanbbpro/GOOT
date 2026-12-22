@@ -13,10 +13,15 @@ fn main() -> eframe::Result<()> {
     let ico_bytes = include_bytes!("../assets/time-4-128.ico");
     let (win_icon, tray_icon) = load_icons(ico_bytes);
 
+    let start_hidden = settings::load().start_hidden;
+
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([680.0, 440.0])
         .with_resizable(false)
         .with_maximize_button(false);
+    if start_hidden {
+        viewport = viewport.with_visible(false);
+    }
     if let Some(icon) = win_icon {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
     }

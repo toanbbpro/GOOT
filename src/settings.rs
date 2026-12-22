@@ -18,6 +18,7 @@ pub struct AppSettings {
     pub use_password: bool,
     pub password_hash: String,
     pub is_english: bool,
+    pub start_hidden: bool,
     pub action: PowerAction,
 }
 
@@ -31,6 +32,7 @@ impl Default for AppSettings {
             use_password: false,
             password_hash: String::new(),
             is_english: false,
+            start_hidden: false,
             action: PowerAction::Shutdown,
         }
     }
@@ -62,6 +64,7 @@ pub fn load() -> AppSettings {
     s.use_password = key.get_value::<u32, _>("UsePassword").unwrap_or(0) != 0;
     s.password_hash = key.get_value::<String, _>("PasswordHash").unwrap_or_default();
     s.is_english = key.get_value::<u32, _>("IsEnglish").unwrap_or(0) != 0;
+    s.start_hidden = key.get_value::<u32, _>("StartHidden").unwrap_or(0) != 0;
     s.action = PowerAction::from_u32(key.get_value::<u32, _>("Action").unwrap_or(0));
     s
 }
@@ -85,6 +88,7 @@ pub fn save(s: &AppSettings) {
     let _ = key.set_value("UsePassword", &u32::from(s.use_password));
     let _ = key.set_value("PasswordHash", &s.password_hash);
     let _ = key.set_value("IsEnglish", &u32::from(s.is_english));
+    let _ = key.set_value("StartHidden", &u32::from(s.start_hidden));
     let _ = key.set_value("Action", &(s.action as u32));
     let _ = key.delete_value("Password"); // purge legacy v1.3.x plaintext value
 }
