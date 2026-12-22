@@ -19,16 +19,105 @@ pub const APP_VERSION: &str = match option_env!("GOOT_VERSION") {
 };
 
 // Modern Slate + Semantic Palette (ui-ux-pro-max)
-const SIDEBAR_BG: Color32 = Color32::from_rgb(15, 23, 42); // #0F172A
-const SIDEBAR_ACTIVE: Color32 = Color32::from_rgb(30, 41, 59); // #1E293B
-const SIDEBAR_TEXT: Color32 = Color32::from_rgb(203, 213, 225); // #CBD5E1
-const SIDEBAR_MUTED: Color32 = Color32::from_rgb(100, 116, 139); // #64748B
-const BG_CANVAS: Color32 = Color32::from_rgb(248, 250, 252); // #F8FAFC
-const BG_CARD: Color32 = Color32::WHITE;
-const BG_SUBTLE: Color32 = Color32::from_rgb(241, 245, 249); // #F1F5F9
-const BORDER_SUBTLE: Color32 = Color32::from_rgb(226, 232, 240); // #E2E8F0
-const TEXT_PRIMARY: Color32 = Color32::from_rgb(15, 23, 42); // #0F172A
-const TEXT_MUTED: Color32 = Color32::from_rgb(100, 116, 139); // #64748B
+#[derive(Clone, Copy)]
+struct Theme {
+    sidebar_bg: Color32,
+    sidebar_active: Color32,
+    sidebar_text: Color32,
+    sidebar_muted: Color32,
+    bg_canvas: Color32,
+    bg_card: Color32,
+    bg_subtle: Color32,
+    border_subtle: Color32,
+    text_primary: Color32,
+    text_muted: Color32,
+    status_run_dot: Color32,
+    status_run_bg: Color32,
+    status_run_border: Color32,
+    status_run_text: Color32,
+    status_ready_dot: Color32,
+    status_ready_bg: Color32,
+    status_ready_border: Color32,
+    status_ready_text: Color32,
+}
+
+impl Theme {
+    fn from_dark(dark: bool) -> Self {
+        if dark {
+            Self::dark()
+        } else {
+            Self::light()
+        }
+    }
+
+    fn dark() -> Self {
+        Self {
+            sidebar_bg: Color32::from_rgb(2, 6, 23),           // #020617 Slate-950
+            sidebar_active: Color32::from_rgb(30, 41, 59),     // #1E293B Slate-800
+            sidebar_text: Color32::from_rgb(203, 213, 225),    // #CBD5E1 Slate-300
+            sidebar_muted: Color32::from_rgb(148, 163, 184),   // #94A3B8 Slate-400
+            bg_canvas: Color32::from_rgb(11, 17, 32),          // #0B1120 Deep Slate
+            bg_card: Color32::from_rgb(15, 23, 42),            // #0F172A Slate-900
+            bg_subtle: Color32::from_rgb(30, 41, 59),          // #1E293B Slate-800
+            border_subtle: Color32::from_rgb(51, 65, 85),      // #334155 Slate-700
+            text_primary: Color32::from_rgb(248, 250, 252),    // #F8FAFC Slate-50
+            text_muted: Color32::from_rgb(148, 163, 184),      // #94A3B8 Slate-400
+            status_run_dot: Color32::from_rgb(239, 68, 68),    // #EF4444 Red-500
+            status_run_bg: Color32::from_rgb(69, 10, 10),      // #450A0A Red-950
+            status_run_border: Color32::from_rgb(153, 27, 27), // #991B1B Red-800
+            status_run_text: Color32::from_rgb(252, 165, 165), // #FCA5A5 Red-300
+            status_ready_dot: Color32::from_rgb(34, 197, 94),  // #22C55E Green-500
+            status_ready_bg: Color32::from_rgb(5, 46, 22),     // #052E16 Green-950
+            status_ready_border: Color32::from_rgb(22, 101, 52), // #166534 Green-800
+            status_ready_text: Color32::from_rgb(134, 239, 172), // #86EFAC Green-300
+        }
+    }
+
+    fn light() -> Self {
+        Self {
+            sidebar_bg: Color32::from_rgb(15, 23, 42),           // #0F172A Slate-900
+            sidebar_active: Color32::from_rgb(30, 41, 59),       // #1E293B Slate-800
+            sidebar_text: Color32::from_rgb(203, 213, 225),      // #CBD5E1 Slate-300
+            sidebar_muted: Color32::from_rgb(100, 116, 139),     // #64748B Slate-500
+            bg_canvas: Color32::from_rgb(248, 250, 252),         // #F8FAFC Slate-50
+            bg_card: Color32::WHITE,
+            bg_subtle: Color32::from_rgb(241, 245, 249),         // #F1F5F9 Slate-100
+            border_subtle: Color32::from_rgb(226, 232, 240),     // #E2E8F0 Slate-200
+            text_primary: Color32::from_rgb(15, 23, 42),         // #0F172A Slate-900
+            text_muted: Color32::from_rgb(100, 116, 139),        // #64748B Slate-500
+            status_run_dot: Color32::from_rgb(220, 38, 38),
+            status_run_bg: Color32::from_rgb(254, 226, 226),
+            status_run_border: Color32::from_rgb(252, 165, 165),
+            status_run_text: Color32::from_rgb(185, 28, 28),
+            status_ready_dot: Color32::from_rgb(16, 185, 129),
+            status_ready_bg: Color32::from_rgb(209, 250, 229),
+            status_ready_border: Color32::from_rgb(167, 243, 208),
+            status_ready_text: Color32::from_rgb(4, 120, 87),
+        }
+    }
+}
+
+fn apply_theme_visuals(ctx: &egui::Context, dark: bool) {
+    let t = Theme::from_dark(dark);
+    let mut visuals = if dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    visuals.panel_fill = t.bg_canvas;
+    visuals.window_fill = t.bg_card;
+    visuals.window_stroke = egui::Stroke::new(1.0_f32, t.border_subtle);
+    visuals.extreme_bg_color = t.bg_subtle;
+    visuals.widgets.inactive.bg_fill = t.bg_subtle;
+    visuals.widgets.inactive.weak_bg_fill = t.bg_subtle;
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, t.border_subtle);
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, Color32::from_rgb(56, 189, 248));
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, Color32::from_rgb(56, 189, 248));
+    if dark {
+        visuals.hyperlink_color = Color32::from_rgb(56, 189, 248); // Sky-400
+    }
+    ctx.set_visuals(visuals);
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -110,6 +199,7 @@ pub struct GootApp {
 impl GootApp {
     pub fn new(cc: &eframe::CreationContext<'_>, tray_icon: Option<tray_icon::Icon>) -> Self {
         let settings = settings::load();
+        apply_theme_visuals(&cc.egui_ctx, settings.dark_mode);
         let startup_enabled = settings::is_startup_enabled();
         let now = Local::now();
 
@@ -461,25 +551,26 @@ impl eframe::App for GootApp {
         let s = i18n::strings(self.settings.is_english);
         let en = self.settings.is_english;
         let on_about = self.tab == Tab::About;
+        let theme = Theme::from_dark(self.settings.dark_mode);
 
         // 1. Left Dark Sidebar Navigation
         egui::SidePanel::left("sidebar")
             .exact_width(176.0)
             .resizable(false)
-            .frame(egui::Frame::NONE.fill(SIDEBAR_BG).inner_margin(egui::Margin::symmetric(12, 16)))
+            .frame(egui::Frame::NONE.fill(theme.sidebar_bg).inner_margin(egui::Margin::symmetric(12, 16)))
             .show(ctx, |ui| {
                 // Brand Header
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("GOOT").size(20.0).strong().color(Color32::WHITE));
                     egui::Frame::NONE
-                        .fill(SIDEBAR_ACTIVE)
+                        .fill(theme.sidebar_active)
                         .corner_radius(4.0_f32)
                         .inner_margin(egui::Margin::symmetric(6, 2))
                         .show(ui, |ui| {
-                            ui.label(RichText::new(format!("v{APP_VERSION}")).size(10.5).color(SIDEBAR_TEXT));
+                            ui.label(RichText::new(format!("v{APP_VERSION}")).size(10.5).color(theme.sidebar_text));
                         });
                 });
-                ui.label(RichText::new("Get Off On Time").size(11.0).color(SIDEBAR_MUTED));
+                ui.label(RichText::new("Get Off On Time").size(11.0).color(theme.sidebar_muted));
                 ui.add_space(18.0);
 
                 // Mode Nav Items
@@ -489,7 +580,7 @@ impl eframe::App for GootApp {
                     (Tab::Weekly, s.tab_weekly, Color32::from_rgb(168, 85, 247)),
                     (Tab::Process, s.tab_process, Color32::from_rgb(245, 158, 11)),
                 ] {
-                    if sidebar_item(ui, self.tab == tab, label, accent) {
+                    if sidebar_item(ui, self.tab == tab, label, accent, &theme) {
                         self.try_switch_tab(tab, s.msg_running_tab);
                     }
                     ui.add_space(4.0);
@@ -498,23 +589,24 @@ impl eframe::App for GootApp {
                 ui.add_space(8.0);
                 ui.separator();
                 ui.add_space(8.0);
-                if sidebar_item(ui, self.tab == Tab::About, s.tab_about, Color32::from_rgb(148, 163, 184)) {
+                if sidebar_item(ui, self.tab == Tab::About, s.tab_about, Color32::from_rgb(148, 163, 184), &theme) {
                     self.try_switch_tab(Tab::About, s.msg_running_tab);
                 }
 
-                // Footer: Language + Live Clock
+                // Footer: Language + Theme + Live Clock
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     ui.horizontal(|ui| {
                         let flag = if en { self.tex_us.as_ref() } else { self.tex_vn.as_ref() };
                         if let Some(tex) = flag {
-                            ui.image((tex.id(), Vec2::new(22.0, 14.0)));
+                            ui.image((tex.id(), Vec2::new(20.0, 13.0)));
                         }
                         let lang_btn = egui::Button::new(
-                            RichText::new(if en { "English" } else { "Tiếng Việt" })
-                                .size(12.0)
-                                .color(SIDEBAR_TEXT),
+                            RichText::new(if en { "EN" } else { "VN" })
+                                .size(11.5)
+                                .color(theme.sidebar_text),
                         )
-                        .fill(SIDEBAR_ACTIVE)
+                        .fill(theme.sidebar_active)
+                        .stroke(egui::Stroke::new(1.0_f32, theme.border_subtle))
                         .corner_radius(6.0_f32);
                         if ui.add(lang_btn).clicked() {
                             self.settings.is_english = !self.settings.is_english;
@@ -526,6 +618,25 @@ impl eframe::App for GootApp {
                             if !self.status_is_running {
                                 self.status_text = ns.ready.to_string();
                             }
+                        }
+
+                        let theme_label = if self.settings.dark_mode {
+                            format!("☾ {}", s.theme_dark)
+                        } else {
+                            format!("☀ {}", s.theme_light)
+                        };
+                        let theme_btn = egui::Button::new(
+                            RichText::new(theme_label)
+                                .size(11.5)
+                                .color(theme.sidebar_text),
+                        )
+                        .fill(theme.sidebar_active)
+                        .stroke(egui::Stroke::new(1.0_f32, theme.border_subtle))
+                        .corner_radius(6.0_f32);
+                        if ui.add(theme_btn).clicked() {
+                            self.settings.dark_mode = !self.settings.dark_mode;
+                            settings::save(&self.settings);
+                            apply_theme_visuals(ctx, self.settings.dark_mode);
                         }
                     });
                     ui.add_space(8.0);
@@ -544,8 +655,8 @@ impl eframe::App for GootApp {
             egui::TopBottomPanel::bottom("action_bar")
                 .frame(
                     egui::Frame::NONE
-                        .fill(BG_CARD)
-                        .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
+                        .fill(theme.bg_card)
+                        .stroke(egui::Stroke::new(1.0_f32, theme.border_subtle))
                         .inner_margin(egui::Margin::symmetric(18, 12)),
                 )
                 .show(ctx, |ui| {
@@ -554,7 +665,7 @@ impl eframe::App for GootApp {
                         ui.vertical(|ui| {
                             ui.add_enabled_ui(!self.status_is_running, |ui| {
                                 ui.horizontal(|ui| {
-                                    ui.label(RichText::new(s.action_label).size(12.0).color(TEXT_MUTED));
+                                    ui.label(RichText::new(s.action_label).size(12.0).color(theme.text_muted));
                                     egui::ComboBox::from_id_salt("action_combo")
                                         .selected_text(i18n::action_name(en, self.settings.action))
                                         .width(120.0)
@@ -621,31 +732,34 @@ impl eframe::App for GootApp {
 
         // 3. Right Main Workspace
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(BG_CANVAS).inner_margin(egui::Margin::same(18)))
+            .frame(egui::Frame::NONE.fill(theme.bg_canvas).inner_margin(egui::Margin::same(18)))
             .show(ctx, |ui| {
                 // Header: Title + Status Pill
                 ui.horizontal(|ui| {
                     let (title, subtitle) = tab_header(self.tab, s, en);
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(title).size(18.0).strong().color(TEXT_PRIMARY));
-                        ui.label(RichText::new(subtitle).size(12.0).color(TEXT_MUTED));
+                        ui.label(RichText::new(title).size(18.0).strong().color(theme.text_primary));
+                        ui.label(RichText::new(subtitle).size(12.0).color(theme.text_muted));
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let (dot_col, pill_bg, txt_col) = if self.status_is_running {
+                        let (dot_col, pill_bg, pill_border, txt_col) = if self.status_is_running {
                             (
-                                Color32::from_rgb(220, 38, 38),
-                                Color32::from_rgb(254, 226, 226),
-                                Color32::from_rgb(185, 28, 28),
+                                theme.status_run_dot,
+                                theme.status_run_bg,
+                                theme.status_run_border,
+                                theme.status_run_text,
                             )
                         } else {
                             (
-                                Color32::from_rgb(16, 185, 129),
-                                Color32::from_rgb(209, 250, 229),
-                                Color32::from_rgb(4, 120, 87),
+                                theme.status_ready_dot,
+                                theme.status_ready_bg,
+                                theme.status_ready_border,
+                                theme.status_ready_text,
                             )
                         };
                         egui::Frame::NONE
                             .fill(pill_bg)
+                            .stroke(egui::Stroke::new(1.0_f32, pill_border))
                             .corner_radius(12.0_f32)
                             .inner_margin(egui::Margin::symmetric(10, 4))
                             .show(ui, |ui| {
@@ -661,8 +775,8 @@ impl eframe::App for GootApp {
 
                 // Elevated Workspace Card
                 egui::Frame::NONE
-                    .fill(BG_CARD)
-                    .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
+                    .fill(theme.bg_card)
+                    .stroke(egui::Stroke::new(1.0_f32, theme.border_subtle))
                     .corner_radius(12.0_f32)
                     .inner_margin(egui::Margin::same(20))
                     .show(ui, |ui| {
@@ -679,15 +793,16 @@ impl eframe::App for GootApp {
                                         59,
                                         Some((&mut self.cd_s, 59)),
                                         en,
+                                        &theme,
                                     );
                                     ui.add_space(20.0);
                                     ui.horizontal(|ui| {
                                         let pad = ((ui.available_width() - 252.0) / 2.0).max(0.0);
                                         ui.add_space(pad);
                                         for (label, mins) in [("15m", 15), ("30m", 30), ("1h", 60), ("2h", 120)] {
-                                            let pill = egui::Button::new(RichText::new(label).size(12.0).color(TEXT_PRIMARY))
-                                                .fill(BG_SUBTLE)
-                                                .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
+                                            let pill = egui::Button::new(RichText::new(label).size(12.0).color(theme.text_primary))
+                                                .fill(theme.bg_subtle)
+                                                .stroke(egui::Stroke::new(1.0_f32, theme.border_subtle))
                                                 .corner_radius(14.0_f32)
                                                 .min_size(Vec2::new(56.0, 28.0));
                                             if ui.add(pill).clicked() {
@@ -710,6 +825,7 @@ impl eframe::App for GootApp {
                                         59,
                                         Some((&mut self.sch_s, 59)),
                                         en,
+                                        &theme,
                                     );
                                     ui.add_space(16.0);
                                     ui.vertical_centered(|ui| {
@@ -718,7 +834,7 @@ impl eframe::App for GootApp {
                                         } else {
                                             "Nếu mốc giờ đã qua trong ngày, lịch sẽ tự đặt sang ngày mai."
                                         };
-                                        ui.label(RichText::new(note).size(12.0).color(TEXT_MUTED));
+                                        ui.label(RichText::new(note).size(12.0).color(theme.text_muted));
                                     });
                                 });
                             }
@@ -741,11 +857,11 @@ impl eframe::App for GootApp {
                                             let txt = if on {
                                                 RichText::new(*label).color(Color32::WHITE).strong()
                                             } else {
-                                                RichText::new(*label).color(TEXT_PRIMARY)
+                                                RichText::new(*label).color(theme.text_primary)
                                             };
                                             let pill = egui::Button::new(txt)
-                                                .fill(if on { accent } else { BG_SUBTLE })
-                                                .stroke(egui::Stroke::new(1.0_f32, if on { accent } else { BORDER_SUBTLE }))
+                                                .fill(if on { accent } else { theme.bg_subtle })
+                                                .stroke(egui::Stroke::new(1.0_f32, if on { accent } else { theme.border_subtle }))
                                                 .corner_radius(8.0_f32)
                                                 .min_size(Vec2::new(54.0, 32.0));
                                             if ui.add(pill).clicked() {
@@ -759,16 +875,22 @@ impl eframe::App for GootApp {
                                         let pad = ((ui.available_width() - 160.0) / 2.0).max(0.0);
                                         ui.add_space(pad);
                                         let all_on = self.settings.weekly_days.iter().all(|&d| d);
-                                        let all_btn = egui::Button::new(RichText::new(s.select_all).size(11.5))
-                                            .fill(BG_SUBTLE)
-                                            .corner_radius(10.0_f32);
+                                        let all_btn = egui::Button::new(
+                                            RichText::new(s.select_all).size(11.5).color(theme.text_primary),
+                                        )
+                                        .fill(theme.bg_subtle)
+                                        .stroke(egui::Stroke::new(1.0_f32, theme.border_subtle))
+                                        .corner_radius(10.0_f32);
                                         if ui.add(all_btn).clicked() {
                                             self.settings.weekly_days = [!all_on; 7];
                                         }
                                         let mf_label = if en { "Mon-Fri" } else { "T2-T6" };
-                                        let mf_btn = egui::Button::new(RichText::new(mf_label).size(11.5))
-                                            .fill(BG_SUBTLE)
-                                            .corner_radius(10.0_f32);
+                                        let mf_btn = egui::Button::new(
+                                            RichText::new(mf_label).size(11.5).color(theme.text_primary),
+                                        )
+                                        .fill(theme.bg_subtle)
+                                        .stroke(egui::Stroke::new(1.0_f32, theme.border_subtle))
+                                        .corner_radius(10.0_f32);
                                         if ui.add(mf_btn).clicked() {
                                             self.settings.weekly_days = [false, true, true, true, true, true, false];
                                         }
@@ -777,7 +899,7 @@ impl eframe::App for GootApp {
                                     ui.add_space(16.0);
                                     let mut h = self.settings.weekly_hour as i32;
                                     let mut m = self.settings.weekly_minute as i32;
-                                    centered_time_row(ui, &mut h, 23, &mut m, 59, None, en);
+                                    centered_time_row(ui, &mut h, 23, &mut m, 59, None, en, &theme);
                                     self.settings.weekly_hour = h as u32;
                                     self.settings.weekly_minute = m as u32;
                                 });
@@ -785,7 +907,7 @@ impl eframe::App for GootApp {
                             Tab::Process => {
                                 ui.add_enabled_ui(!self.status_is_running, |ui| {
                                     ui.add_space(20.0);
-                                    ui.label(RichText::new(s.process_hint).color(TEXT_MUTED));
+                                    ui.label(RichText::new(s.process_hint).color(theme.text_muted));
                                     ui.add_space(10.0);
                                     ui.horizontal(|ui| {
                                         ui.add(
@@ -815,7 +937,7 @@ impl eframe::App for GootApp {
                                     } else {
                                         "Hành động sẽ kích hoạt ngay khi phát hiện tiến trình này chạy."
                                     };
-                                    ui.label(RichText::new(note).size(12.0).color(TEXT_MUTED));
+                                    ui.label(RichText::new(note).size(12.0).color(theme.text_muted));
                                 });
                             }
                             Tab::About => {
@@ -825,11 +947,11 @@ impl eframe::App for GootApp {
                                         RichText::new("GOOT - Get Off On Time")
                                             .strong()
                                             .size(20.0)
-                                            .color(TEXT_PRIMARY),
+                                            .color(theme.text_primary),
                                     );
                                     ui.label(
                                         RichText::new(format!("{} {}", s.version_prefix, APP_VERSION))
-                                            .color(TEXT_MUTED)
+                                            .color(theme.text_muted)
                                             .size(13.0),
                                     );
                                     ui.add_space(14.0);
@@ -966,14 +1088,14 @@ impl GootApp {
     }
 }
 
-fn sidebar_item(ui: &mut egui::Ui, active: bool, label: &str, accent: Color32) -> bool {
+fn sidebar_item(ui: &mut egui::Ui, active: bool, label: &str, accent: Color32, theme: &Theme) -> bool {
     let text = if active {
         RichText::new(label).size(13.5).strong().color(Color32::WHITE)
     } else {
-        RichText::new(label).size(13.5).color(SIDEBAR_TEXT)
+        RichText::new(label).size(13.5).color(theme.sidebar_text)
     };
     let btn = egui::Button::new(text)
-        .fill(if active { SIDEBAR_ACTIVE } else { Color32::TRANSPARENT })
+        .fill(if active { theme.sidebar_active } else { Color32::TRANSPARENT })
         .stroke(if active {
             egui::Stroke::new(1.0_f32, accent)
         } else {
@@ -1089,6 +1211,7 @@ fn centered_time_row(
     m_max: i32,
     sec: Option<(&mut i32, i32)>,
     is_english: bool,
+    theme: &Theme,
 ) {
     let box_w = 78.0;
     let colon_w = 14.0;
@@ -1105,32 +1228,32 @@ fn centered_time_row(
     };
     ui.horizontal(|ui| {
         ui.add_space(pad);
-        time_spinner(ui, h, h_max, box_w, lh);
-        ui.label(RichText::new(":").size(26.0).strong().color(TEXT_MUTED));
-        time_spinner(ui, m, m_max, box_w, lm);
+        time_spinner(ui, h, h_max, box_w, lh, theme);
+        ui.label(RichText::new(":").size(26.0).strong().color(theme.text_muted));
+        time_spinner(ui, m, m_max, box_w, lm, theme);
         if let Some((s_val, s_max)) = sec {
-            ui.label(RichText::new(":").size(26.0).strong().color(TEXT_MUTED));
-            time_spinner(ui, s_val, s_max, box_w, ls);
+            ui.label(RichText::new(":").size(26.0).strong().color(theme.text_muted));
+            time_spinner(ui, s_val, s_max, box_w, ls, theme);
         }
     });
 }
 
-fn time_spinner(ui: &mut egui::Ui, val: &mut i32, max: i32, width: f32, unit: &str) {
+fn time_spinner(ui: &mut egui::Ui, val: &mut i32, max: i32, width: f32, unit: &str, theme: &Theme) {
     ui.vertical(|ui| {
         ui.set_width(width);
         ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
             let arrow_btn = |label: &str| {
-                egui::Button::new(RichText::new(label).size(11.0).color(TEXT_MUTED))
-                    .fill(BG_SUBTLE)
-                    .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
+                egui::Button::new(RichText::new(label).size(11.0).color(theme.text_muted))
+                    .fill(theme.bg_subtle)
+                    .stroke(egui::Stroke::new(1.0_f32, theme.border_subtle))
                     .corner_radius(6.0_f32)
             };
             if ui.add_sized([width, 22.0], arrow_btn("▲")).clicked() {
                 *val = if *val >= max { 0 } else { *val + 1 };
             }
             egui::Frame::NONE
-                .fill(BG_SUBTLE)
-                .stroke(egui::Stroke::new(1.0_f32, BORDER_SUBTLE))
+                .fill(theme.bg_subtle)
+                .stroke(egui::Stroke::new(1.0_f32, theme.border_subtle))
                 .corner_radius(8.0_f32)
                 .show(ui, |ui| {
                     ui.add_sized(
@@ -1149,7 +1272,7 @@ fn time_spinner(ui: &mut egui::Ui, val: &mut i32, max: i32, width: f32, unit: &s
             if ui.add_sized([width, 22.0], arrow_btn("▼")).clicked() {
                 *val = if *val <= 0 { max } else { *val - 1 };
             }
-            ui.label(RichText::new(unit).size(11.0).color(TEXT_MUTED));
+            ui.label(RichText::new(unit).size(11.0).color(theme.text_muted));
         });
     });
 }

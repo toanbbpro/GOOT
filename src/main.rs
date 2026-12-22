@@ -37,7 +37,6 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(move |cc| {
             install_vietnamese_font(&cc.egui_ctx);
-            cc.egui_ctx.set_visuals(egui::Visuals::light());
             Ok(Box::new(app::GootApp::new(cc, tray_icon)))
         }),
     )
