@@ -958,43 +958,34 @@ impl eframe::App for GootApp {
                                     let link_pad = ((ui.available_width() - 262.0) / 2.0).max(0.0);
                                     ui.horizontal(|ui| {
                                         ui.add_space(link_pad);
-                                        let (web_bg, web_border, web_txt) = if self.settings.dark_mode {
+                                        let (btn_bg, btn_border, btn_txt) = if self.settings.dark_mode {
                                             (
-                                                Color32::from_rgb(19, 78, 74),    // #134E4A soft teal
-                                                Color32::from_rgb(45, 212, 191),  // #2DD4BF pastel teal
-                                                Color32::from_rgb(153, 246, 228), // #99F6E4 mint pastel
+                                                Color32::from_rgb(241, 245, 249), // #F1F5F9 light slate
+                                                Color32::from_rgb(203, 213, 225), // #CBD5E1 slate-300
+                                                Color32::from_rgb(15, 23, 42),    // #0F172A dark text
                                             )
                                         } else {
-                                            (theme.bg_subtle, theme.border_subtle, theme.text_primary)
-                                        };
-                                        let (auth_bg, auth_border, auth_txt) = if self.settings.dark_mode {
                                             (
-                                                Color32::from_rgb(49, 46, 129),   // #312E81 soft indigo
+                                                Color32::from_rgb(49, 46, 129),   // #312E81 indigo
                                                 Color32::from_rgb(167, 139, 250), // #A78BFA pastel violet
-                                                Color32::from_rgb(221, 214, 254), // #DDD6FE lavender pastel
+                                                Color32::from_rgb(221, 214, 254), // #DDD6FE lavender text
                                             )
-                                        } else {
-                                            (theme.bg_subtle, theme.border_subtle, theme.text_primary)
                                         };
-                                        let web_btn = egui::Button::new(
-                                            RichText::new(s.homepage).size(11.5).strong().color(web_txt),
-                                        )
-                                        .fill(web_bg)
-                                        .stroke(egui::Stroke::new(1.0_f32, web_border))
-                                        .corner_radius(7.0_f32);
-                                        if ui.add_sized([126.0, 28.0], web_btn).clicked() {
+                                        let link_btn = |text: &str| {
+                                            egui::Button::new(
+                                                RichText::new(text).size(11.5).strong().color(btn_txt),
+                                            )
+                                            .fill(btn_bg)
+                                            .stroke(egui::Stroke::new(1.0_f32, btn_border))
+                                            .corner_radius(7.0_f32)
+                                        };
+                                        if ui.add_sized([126.0, 28.0], link_btn(s.homepage)).clicked() {
                                             ctx.open_url(egui::OpenUrl::new_tab(
                                                 "https://toanbbpro.github.io/GOOT/",
                                             ));
                                         }
                                         ui.add_space(10.0);
-                                        let auth_btn = egui::Button::new(
-                                            RichText::new(s.author).size(11.5).strong().color(auth_txt),
-                                        )
-                                        .fill(auth_bg)
-                                        .stroke(egui::Stroke::new(1.0_f32, auth_border))
-                                        .corner_radius(7.0_f32);
-                                        if ui.add_sized([126.0, 28.0], auth_btn).clicked() {
+                                        if ui.add_sized([126.0, 28.0], link_btn(s.author)).clicked() {
                                             ctx.open_url(egui::OpenUrl::new_tab(
                                                 "https://www.facebook.com/toanbb.pro/",
                                             ));
@@ -1135,6 +1126,16 @@ impl eframe::App for GootApp {
                         );
                         ui.add_space(18.0);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let cancel_btn = egui::Button::new(
+                                RichText::new(s.cancel).size(12.5).color(theme.text_primary),
+                            )
+                            .fill(theme.bg_subtle)
+                            .stroke(egui::Stroke::new(1.0_f32, theme.border_subtle))
+                            .corner_radius(8.0_f32);
+                            if ui.add_sized([84.0, 32.0], cancel_btn).clicked() || esc_pressed {
+                                self.pending_update = None;
+                            }
+                            ui.add_space(8.0);
                             if colored_button(
                                 ui,
                                 s.update_now,
@@ -1156,16 +1157,6 @@ impl eframe::App for GootApp {
                                     });
                                 }
                             }
-                            ui.add_space(8.0);
-                            let cancel_btn = egui::Button::new(
-                                RichText::new(s.cancel).size(12.5).color(theme.text_primary),
-                            )
-                            .fill(theme.bg_subtle)
-                            .stroke(egui::Stroke::new(1.0_f32, theme.border_subtle))
-                            .corner_radius(8.0_f32);
-                            if ui.add_sized([84.0, 32.0], cancel_btn).clicked() || esc_pressed {
-                                self.pending_update = None;
-                            }
                         });
                     }
                 });
@@ -1186,28 +1177,48 @@ impl eframe::App for GootApp {
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                 .fixed_size(Vec2::new(300.0, 0.0))
                 .show(ctx, |ui| {
+                    let (title, desc) = match (purpose, en) {
+                        (AuthPurpose::StopTask, true) => {
+                            ("Password Required", "Enter password to stop the active task.")
+                        }
+                        (AuthPurpose::StopTask, false) => {
+                            ("Xác nhận mật khẩu", "Nhập mật khẩu để dừng tác vụ đang chạy.")
+                        }
+                        (AuthPurpose::ExitApp, true) => {
+                            ("Password Required", "Enter password to exit GOOT.")
+                        }
+                        (AuthPurpose::ExitApp, false) => {
+                            ("Xác nhận mật khẩu", "Nhập mật khẩu để thoát ứng dụng.")
+                        }
+                    };
                     ui.label(
-                        RichText::new(s.msg_enter_pass)
-                            .size(14.0)
+                        RichText::new(title)
+                            .size(15.5)
                             .strong()
                             .color(theme.text_primary),
                     );
-                    ui.add_space(10.0);
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(desc).size(12.0).color(theme.text_muted));
+                    ui.add_space(12.0);
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut self.auth_input)
                             .password(true)
-                            .desired_width(260.0),
+                            .hint_text("••••••")
+                            .margin(egui::Margin::symmetric(10, 8))
+                            .desired_width(f32::INFINITY),
                     );
                     if self.info_modal.is_none() && !resp.has_focus() {
                         resp.request_focus();
                     }
                     ui.add_space(14.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let btn_w = (ui.available_width() - 8.0) / 2.0;
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
                         if colored_button(
                             ui,
                             s.ok,
                             Color32::from_rgb(37, 99, 235),
-                            Vec2::new(88.0, 30.0),
+                            Vec2::new(btn_w, 34.0),
                         )
                         .clicked()
                             || enter_pressed
@@ -1227,14 +1238,13 @@ impl eframe::App for GootApp {
                                 self.info_modal = Some(s.msg_wrong_pass.to_string());
                             }
                         }
-                        ui.add_space(8.0);
                         let cancel_btn = egui::Button::new(
                             RichText::new(s.cancel).size(12.5).color(theme.text_primary),
                         )
                         .fill(theme.bg_subtle)
                         .stroke(egui::Stroke::new(1.0_f32, theme.border_subtle))
                         .corner_radius(8.0_f32);
-                        if ui.add_sized([80.0, 30.0], cancel_btn).clicked() || esc_pressed {
+                        if ui.add_sized([btn_w, 34.0], cancel_btn).clicked() || esc_pressed {
                             self.pending_auth = None;
                             self.auth_input.clear();
                         }
