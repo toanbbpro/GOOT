@@ -187,6 +187,7 @@ pub struct GootApp {
     hwnd: Arc<AtomicIsize>,
     allow_exit: Arc<AtomicBool>,
     exit_requested: Arc<AtomicBool>,
+    pending_start_hide: bool,
 
     tex_vn: Option<TextureHandle>,
     tex_us: Option<TextureHandle>,
@@ -270,6 +271,8 @@ impl GootApp {
 
         spawn_timer_thread(Arc::clone(&timer));
 
+        let pending_start_hide = settings.start_hidden;
+
         let mut app = Self {
             settings,
             startup_enabled,
@@ -295,6 +298,7 @@ impl GootApp {
             hwnd,
             allow_exit: allow_exit_flag,
             exit_requested: exit_req_flag,
+            pending_start_hide,
             tex_vn,
             tex_us,
             tex_qr,
@@ -530,7 +534,13 @@ impl GootApp {
 
 impl eframe::App for GootApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let _ = resolve_hwnd(&self.hwnd);
+        let hwnd = resolve_hwnd(&self.hwnd);
+
+        if self.pending_start_hide {
+            self.pending_start_hide = false;
+            win32_hide(hwnd);
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        }
 
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit.load(Ordering::Relaxed) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -1011,6 +1021,8 @@ impl eframe::App for GootApp {
 
         // Password modal
         if let Some(purpose) = self.pending_auth {
+            let enter_pressed = ctx.input(|i| i.key_pressed(egui::Key::Enter));
+            let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
             egui::Window::new("GOOT")
                 .collapsible(false)
                 .resizable(false)
@@ -1022,10 +1034,11 @@ impl eframe::App for GootApp {
                             .password(true)
                             .desired_width(220.0),
                     );
-                    resp.request_focus();
-                    let submitted = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if !resp.has_focus() {
+                        resp.request_focus();
+                    }
                     ui.horizontal(|ui| {
-                        if ui.button(s.ok).clicked() || submitted {
+                        if ui.button(s.ok).clicked() || enter_pressed {
                             if settings::verify_password(&self.auth_input, &self.settings.password_hash) {
                                 self.pending_auth = None;
                                 self.auth_input.clear();
@@ -1037,10 +1050,11 @@ impl eframe::App for GootApp {
                                     }
                                 }
                             } else {
+                                self.auth_input.clear();
                                 show_info("GOOT", s.msg_wrong_pass);
                             }
                         }
-                        if ui.button(s.cancel).clicked() {
+                        if ui.button(s.cancel).clicked() || esc_pressed {
                             self.pending_auth = None;
                             self.auth_input.clear();
                         }
