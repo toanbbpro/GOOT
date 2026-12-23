@@ -605,50 +605,33 @@ impl eframe::App for GootApp {
 
                 // Footer: Language + Theme + Live Clock
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    ui.horizontal(|ui| {
-                        let flag = if en { self.tex_us.as_ref() } else { self.tex_vn.as_ref() };
-                        if let Some(tex) = flag {
-                            ui.image((tex.id(), Vec2::new(20.0, 13.0)));
+                    let flag = if en { self.tex_us.as_ref() } else { self.tex_vn.as_ref() };
+                    let lang_label = if en { "English" } else { "Tiếng Việt" };
+                    if sidebar_lang_button(ui, flag, lang_label, &theme) {
+                        self.settings.is_english = !self.settings.is_english;
+                        settings::save(&self.settings);
+                        let ns = i18n::strings(self.settings.is_english);
+                        self.mnu_open.set_text(ns.tray_open);
+                        self.mnu_exit.set_text(ns.tray_exit);
+                        self.timer.lock().unwrap().is_english = self.settings.is_english;
+                        if !self.status_is_running {
+                            self.status_text = ns.ready.to_string();
                         }
-                        let lang_btn = egui::Button::new(
-                            RichText::new(if en { "EN" } else { "VN" })
-                                .size(11.5)
-                                .color(theme.sidebar_text),
-                        )
-                        .fill(theme.sidebar_active)
-                        .stroke(egui::Stroke::new(1.0_f32, theme.border_subtle))
-                        .corner_radius(6.0_f32);
-                        if ui.add(lang_btn).clicked() {
-                            self.settings.is_english = !self.settings.is_english;
-                            settings::save(&self.settings);
-                            let ns = i18n::strings(self.settings.is_english);
-                            self.mnu_open.set_text(ns.tray_open);
-                            self.mnu_exit.set_text(ns.tray_exit);
-                            self.timer.lock().unwrap().is_english = self.settings.is_english;
-                            if !self.status_is_running {
-                                self.status_text = ns.ready.to_string();
-                            }
-                        }
+                    }
 
-                        let theme_label = if self.settings.dark_mode {
-                            format!("☾ {}", s.theme_dark)
-                        } else {
-                            format!("☀ {}", s.theme_light)
-                        };
-                        let theme_btn = egui::Button::new(
-                            RichText::new(theme_label)
-                                .size(11.5)
-                                .color(theme.sidebar_text),
-                        )
-                        .fill(theme.sidebar_active)
-                        .stroke(egui::Stroke::new(1.0_f32, theme.border_subtle))
-                        .corner_radius(6.0_f32);
-                        if ui.add(theme_btn).clicked() {
-                            self.settings.dark_mode = !self.settings.dark_mode;
-                            settings::save(&self.settings);
-                            apply_theme_visuals(ctx, self.settings.dark_mode);
-                        }
-                    });
+                    ui.add_space(6.0);
+
+                    let theme_label = if self.settings.dark_mode {
+                        s.theme_dark
+                    } else {
+                        s.theme_light
+                    };
+                    if sidebar_theme_button(ui, self.settings.dark_mode, theme_label, &theme) {
+                        self.settings.dark_mode = !self.settings.dark_mode;
+                        settings::save(&self.settings);
+                        apply_theme_visuals(ctx, self.settings.dark_mode);
+                    }
+
                     ui.add_space(8.0);
                     ui.label(
                         RichText::new(Local::now().format("%H:%M:%S").to_string())
@@ -964,24 +947,34 @@ impl eframe::App for GootApp {
                                             .color(theme.text_muted)
                                             .size(13.0),
                                     );
-                                    ui.add_space(14.0);
-                                    ui.hyperlink_to(s.homepage, "https://github.com/toanbbpro/GOOT");
-                                    ui.hyperlink_to(s.author, "https://www.facebook.com/toanbb.pro/");
-                                    ui.add_space(22.0);
+                                    ui.add_space(16.0);
+                                    let link_pad = ((ui.available_width() - 262.0) / 2.0).max(0.0);
+                                    ui.horizontal(|ui| {
+                                        ui.add_space(link_pad);
+                                        let link_btn = |text: &str| {
+                                            egui::Button::new(
+                                                RichText::new(text).size(11.5).color(theme.text_primary),
+                                            )
+                                            .fill(theme.bg_subtle)
+                                            .stroke(egui::Stroke::new(1.0_f32, theme.border_subtle))
+                                            .corner_radius(7.0_f32)
+                                        };
+                                        if ui.add_sized([126.0, 28.0], link_btn(s.homepage)).clicked() {
+                                            ctx.open_url(egui::OpenUrl::new_tab(
+                                                "https://toanbbpro.github.io/GOOT/",
+                                            ));
+                                        }
+                                        ui.add_space(10.0);
+                                        if ui.add_sized([126.0, 28.0], link_btn(s.author)).clicked() {
+                                            ctx.open_url(egui::OpenUrl::new_tab(
+                                                "https://www.facebook.com/toanbb.pro/",
+                                            ));
+                                        }
+                                    });
+                                    ui.add_space(18.0);
                                     let pad = ((ui.available_width() - 372.0) / 2.0).max(0.0);
                                     ui.horizontal(|ui| {
                                         ui.add_space(pad);
-                                        if colored_button_dark_text(
-                                            ui,
-                                            s.donate,
-                                            Color32::from_rgb(250, 204, 21),
-                                            Vec2::new(180.0, 38.0),
-                                        )
-                                        .clicked()
-                                        {
-                                            self.show_donate = true;
-                                        }
-                                        ui.add_space(12.0);
                                         let upd_label = if self.checking_update {
                                             s.checking
                                         } else {
@@ -991,7 +984,7 @@ impl eframe::App for GootApp {
                                             if colored_button(
                                                 ui,
                                                 upd_label,
-                                                Color32::from_rgb(13, 148, 136),
+                                                Color32::from_rgb(37, 99, 235),
                                                 Vec2::new(180.0, 38.0),
                                             )
                                             .clicked()
@@ -999,6 +992,17 @@ impl eframe::App for GootApp {
                                                 self.start_update_check(false);
                                             }
                                         });
+                                        ui.add_space(12.0);
+                                        if colored_button(
+                                            ui,
+                                            s.donate,
+                                            Color32::from_rgb(120, 53, 15),
+                                            Vec2::new(180.0, 38.0),
+                                        )
+                                        .clicked()
+                                        {
+                                            self.show_donate = true;
+                                        }
                                     });
                                 });
                                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
@@ -1118,6 +1122,111 @@ fn sidebar_item(ui: &mut egui::Ui, active: bool, label: &str, accent: Color32, t
         .corner_radius(8.0_f32)
         .min_size(Vec2::new(152.0, 34.0));
     ui.add(btn).clicked()
+}
+
+fn sidebar_theme_button(ui: &mut egui::Ui, dark_mode: bool, label: &str, theme: &Theme) -> bool {
+    let size = Vec2::new(152.0, 28.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let hovered = response.hovered();
+        let bg = theme.sidebar_active;
+        let stroke_col = if hovered {
+            Color32::from_rgb(56, 189, 248)
+        } else {
+            theme.border_subtle
+        };
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            6.0_f32,
+            bg,
+            egui::Stroke::new(1.0_f32, stroke_col),
+            egui::StrokeKind::Inside,
+        );
+
+        let icon_center = egui::pos2(rect.left() + 18.0, rect.center().y);
+        if dark_mode {
+            // Crisp vector crescent moon (font-independent)
+            painter.circle_filled(icon_center, 5.8, Color32::from_rgb(147, 197, 253));
+            painter.circle_filled(icon_center + Vec2::new(2.8, -1.8), 4.9, bg);
+        } else {
+            // Crisp vector sun with 8 rays
+            let sun_col = Color32::from_rgb(251, 191, 36);
+            painter.circle_filled(icon_center, 3.2, sun_col);
+            for i in 0..8 {
+                let angle = (i as f32) * std::f32::consts::FRAC_PI_4;
+                let dir = Vec2::new(angle.cos(), angle.sin());
+                painter.line_segment(
+                    [icon_center + dir * 4.8, icon_center + dir * 6.8],
+                    egui::Stroke::new(1.3_f32, sun_col),
+                );
+            }
+        }
+
+        painter.text(
+            egui::pos2(rect.left() + 34.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(12.0),
+            theme.sidebar_text,
+        );
+    }
+    response.clicked()
+}
+
+fn sidebar_lang_button(
+    ui: &mut egui::Ui,
+    flag: Option<&TextureHandle>,
+    label: &str,
+    theme: &Theme,
+) -> bool {
+    let size = Vec2::new(152.0, 28.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let hovered = response.hovered();
+        let stroke_col = if hovered {
+            Color32::from_rgb(56, 189, 248)
+        } else {
+            theme.border_subtle
+        };
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            6.0_f32,
+            theme.sidebar_active,
+            egui::Stroke::new(1.0_f32, stroke_col),
+            egui::StrokeKind::Inside,
+        );
+
+        if let Some(tex) = flag {
+            let flag_size = Vec2::new(26.0, 17.0);
+            let flag_rect = egui::Rect::from_center_size(
+                egui::pos2(rect.left() + 21.0, rect.center().y),
+                flag_size,
+            );
+            painter.image(
+                tex.id(),
+                flag_rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+            painter.rect_stroke(
+                flag_rect,
+                2.0_f32,
+                egui::Stroke::new(0.8_f32, theme.border_subtle),
+                egui::StrokeKind::Outside,
+            );
+        }
+
+        painter.text(
+            egui::pos2(rect.left() + 42.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(12.0),
+            theme.sidebar_text,
+        );
+    }
+    response.clicked()
 }
 
 fn tab_header(tab: Tab, s: &i18n::Strings, en: bool) -> (&'static str, &'static str) {
@@ -1295,15 +1404,6 @@ fn colored_button(ui: &mut egui::Ui, text: &str, color: Color32, size: Vec2) -> 
     ui.add_sized(
         size,
         egui::Button::new(RichText::new(text).color(Color32::WHITE).strong())
-            .fill(color)
-            .corner_radius(8.0_f32),
-    )
-}
-
-fn colored_button_dark_text(ui: &mut egui::Ui, text: &str, color: Color32, size: Vec2) -> egui::Response {
-    ui.add_sized(
-        size,
-        egui::Button::new(RichText::new(text).color(Color32::BLACK).strong())
             .fill(color)
             .corner_radius(8.0_f32),
     )

@@ -1,0 +1,1034 @@
+<!DOCTYPE html>
+<html lang="en" class="scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="GOOT (Get Off On Time) — Pure-Rust Windows auto shutdown & power scheduler with Countdown, Exact Schedule, Weekly Repeat, Process Watch, Dark Mode, and System Tray." />
+
+  <meta name="apple-mobile-web-app-title" content="GOOT" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+
+  <title>GOOT — Get Off On Time | Auto Shutdown &amp; Power Scheduler for Windows</title>
+
+  <!-- Tailwind CSS & Font Awesome -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+    };
+    (function () {
+      try {
+        const saved = localStorage.getItem('goot-theme');
+        const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        if (saved === 'dark' || (!saved && (prefersDark || true))) {
+          if (saved !== 'light') document.documentElement.classList.add('dark');
+        }
+      } catch (_) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" integrity="sha512-iecdLmaskl7CVkqkXNQ/ZH/XLlvWZOJyj7Yy7tcenmpD1ypASozpmT/E0iPtmFIB46ZmdtAc9eNBvH0H/ZpiBw==" crossorigin="anonymous" referrerpolicy="no-referrer" />
+
+  <style>
+    html, body {
+      height: 100%;
+    }
+    html {
+      scroll-behavior: smooth;
+      scroll-snap-type: y mandatory;
+      overscroll-behavior-y: none;
+    }
+    .snap-section {
+      scroll-snap-align: start;
+      scroll-snap-stop: always;
+    }
+    .full-screen-section {
+      min-height: 100vh;
+      min-height: 100dvh;
+    }
+
+    /* ================= TECH ENGINEERING BACKGROUNDS ================= */
+
+    /* 1. CAD Blueprint Dual-Scale Grid (Hero) */
+    .bg-tech-blueprint {
+      background-size: 64px 64px, 64px 64px, 16px 16px, 16px 16px;
+      background-image:
+        linear-gradient(to right, rgba(20, 184, 166, 0.12) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(20, 184, 166, 0.12) 1px, transparent 1px),
+        linear-gradient(to right, rgba(148, 163, 184, 0.14) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.14) 1px, transparent 1px);
+      mask-image: radial-gradient(ellipse 85% 75% at 50% 42%, #000 55%, transparent 100%);
+      -webkit-mask-image: radial-gradient(ellipse 85% 75% at 50% 42%, #000 55%, transparent 100%);
+    }
+    html.dark .bg-tech-blueprint {
+      background-image:
+        linear-gradient(to right, rgba(20, 184, 166, 0.14) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(20, 184, 166, 0.14) 1px, transparent 1px),
+        linear-gradient(to right, rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.06) 1px, transparent 1px);
+    }
+
+    /* 2. PCB Circuit Trace SVG Pattern (Download) */
+    .bg-tech-circuit {
+      background-image: url("data:image/svg+xml,%3Csvg width='120' height='120' viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='rgba(100,116,139,0.22)' stroke-width='1'%3E%3Cpath d='M0 20h35l10 10h25l10-10h40'/%3E%3Cpath d='M0 80h20l15-15h30l15 15h40'/%3E%3Cpath d='M45 0v30M80 0v20M35 80v40M95 65v55'/%3E%3Ccircle cx='35' cy='20' r='2.5' fill='rgba(20,184,166,0.35)'/%3E%3Ccircle cx='80' cy='20' r='2.5' fill='rgba(37,99,235,0.35)'/%3E%3Ccircle cx='65' cy='65' r='2.5' fill='rgba(14,165,233,0.35)'/%3E%3C/g%3E%3C/svg%3E");
+      background-size: 120px 120px;
+    }
+    html.dark .bg-tech-circuit {
+      background-image: url("data:image/svg+xml,%3Csvg width='120' height='120' viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='rgba(56,189,248,0.12)' stroke-width='1'%3E%3Cpath d='M0 20h35l10 10h25l10-10h40'/%3E%3Cpath d='M0 80h20l15-15h30l15 15h40'/%3E%3Cpath d='M45 0v30M80 0v20M35 80v40M95 65v55'/%3E%3Ccircle cx='35' cy='20' r='2.5' fill='rgba(20,184,166,0.5)'/%3E%3Ccircle cx='80' cy='20' r='2.5' fill='rgba(56,189,248,0.45)'/%3E%3Ccircle cx='65' cy='65' r='2.5' fill='rgba(56,189,248,0.45)'/%3E%3C/g%3E%3C/svg%3E");
+    }
+
+    /* 3. Concentric Clock Dial + Dot Matrix (Modes) */
+    .bg-tech-matrix {
+      background-image:
+        radial-gradient(rgba(100, 116, 139, 0.24) 1px, transparent 1px),
+        repeating-radial-gradient(circle at 50% 50%, transparent 0, transparent 78px, rgba(20, 184, 166, 0.06) 79px, transparent 80px);
+      background-size: 24px 24px, 100% 100%;
+    }
+    html.dark .bg-tech-matrix {
+      background-image:
+        radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px),
+        repeating-radial-gradient(circle at 50% 50%, transparent 0, transparent 78px, rgba(20, 184, 166, 0.08) 79px, transparent 80px);
+      background-size: 24px 24px, 100% 100%;
+    }
+
+    /* 4. Telemetry Micro-Mesh (Features & Footer) */
+    .bg-tech-mesh {
+      background-image:
+        linear-gradient(135deg, rgba(148, 163, 184, 0.07) 25%, transparent 25%, transparent 50%, rgba(148, 163, 184, 0.07) 50%, rgba(148, 163, 184, 0.07) 75%, transparent 75%, transparent),
+        radial-gradient(rgba(100, 116, 139, 0.22) 1px, transparent 1px);
+      background-size: 48px 48px, 24px 24px;
+    }
+    html.dark .bg-tech-mesh {
+      background-image:
+        linear-gradient(135deg, rgba(20, 184, 166, 0.035) 25%, transparent 25%, transparent 50%, rgba(20, 184, 166, 0.035) 50%, rgba(20, 184, 166, 0.035) 75%, transparent 75%, transparent),
+        radial-gradient(rgba(148, 163, 184, 0.12) 1px, transparent 1px);
+      background-size: 48px 48px, 24px 24px;
+    }
+
+    /* Scanline Sweep Accent */
+    @keyframes techScan {
+      0% { transform: translateY(-100%); opacity: 0; }
+      20% { opacity: 0.55; }
+      80% { opacity: 0.55; }
+      100% { transform: translateY(120vh); opacity: 0; }
+    }
+    .tech-scanline {
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 1px;
+      background: linear-gradient(90deg, transparent 0%, rgba(20, 184, 166, 0.5) 35%, rgba(59, 130, 246, 0.55) 65%, transparent 100%);
+      animation: techScan 9s linear infinite;
+      pointer-events: none;
+    }
+
+    /* Scroll Reveal Animations */
+    .reveal-up {
+      opacity: 0;
+      transform: translateY(28px);
+      transition: opacity 0.75s cubic-bezier(0.16, 1, 0.3, 1),
+                  transform 0.75s cubic-bezier(0.16, 1, 0.3, 1);
+      will-change: opacity, transform;
+    }
+    .reveal-scale {
+      opacity: 0;
+      transform: scale(0.94) translateY(20px);
+      transition: opacity 0.8s cubic-bezier(0.16, 1, 0.3, 1),
+                  transform 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+      will-change: opacity, transform;
+    }
+    .is-visible {
+      opacity: 1 !important;
+      transform: translate(0, 0) scale(1) !important;
+    }
+
+    .delay-75  { transition-delay: 75ms; }
+    .delay-100 { transition-delay: 100ms; }
+    .delay-150 { transition-delay: 150ms; }
+    .delay-200 { transition-delay: 200ms; }
+    .delay-300 { transition-delay: 300ms; }
+    .delay-400 { transition-delay: 400ms; }
+
+    /* Ambient Energy Glows */
+    @keyframes blobPulse {
+      0%, 100% { transform: translate(-50%, 0) scale(1); }
+      50% { transform: translate(-48%, 12px) scale(1.08); }
+    }
+    @keyframes blobDrift {
+      0%, 100% { transform: translate(0, 0) scale(1); }
+      33% { transform: translate(18px, -18px) scale(1.06); }
+      66% { transform: translate(-14px, 14px) scale(0.95); }
+    }
+    @keyframes floatSoft {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-7px); }
+    }
+    .animate-blob-center { animation: blobPulse 9s ease-in-out infinite; }
+    .animate-blob-drift { animation: blobDrift 11s ease-in-out infinite; }
+    .animate-blob-drift-reverse { animation: blobDrift 13s ease-in-out infinite reverse; }
+    .animate-float { animation: floatSoft 6s ease-in-out infinite; }
+
+    /* CTA Shimmer */
+    @keyframes shimmerSweep {
+      0% { transform: translateX(-150%) skewX(-20deg); }
+      45%, 100% { transform: translateX(250%) skewX(-20deg); }
+    }
+    .btn-shimmer {
+      position: relative;
+      overflow: hidden;
+    }
+    .btn-shimmer::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 45%;
+      height: 100%;
+      background: linear-gradient(to right, transparent, rgba(255, 255, 255, 0.3), transparent);
+      animation: shimmerSweep 4s infinite;
+      pointer-events: none;
+    }
+
+    /* Header Entrance */
+    @keyframes slideDownHeader {
+      from { transform: translateY(-100%); opacity: 0; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+    .animate-header {
+      animation: slideDownHeader 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    /* 3D Tilt & Glare */
+    .tilt-element {
+      position: relative;
+      transform-style: preserve-3d;
+      will-change: transform;
+      transition: transform 0.45s cubic-bezier(0.16, 1, 0.3, 1),
+                  box-shadow 0.35s ease,
+                  border-color 0.35s ease;
+    }
+    .tilt-glare {
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.35s ease;
+      z-index: 20;
+    }
+    .tilt-element:hover .tilt-glare {
+      opacity: 1;
+    }
+
+    .feature-card:hover {
+      box-shadow: 0 20px 38px -12px rgba(15, 23, 42, 0.14);
+      border-color: rgba(20, 184, 166, 0.5);
+    }
+    html.dark .feature-card:hover {
+      box-shadow: 0 20px 40px -12px rgba(0, 0, 0, 0.55), 0 0 24px -6px rgba(20, 184, 166, 0.25);
+      border-color: rgba(20, 184, 166, 0.5);
+    }
+    .feature-card .feature-icon {
+      transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+      transform: translateZ(24px);
+    }
+    .feature-card:hover .feature-icon {
+      transform: translateZ(28px) scale(1.14) rotate(-6deg);
+    }
+
+    .platform-btn {
+      transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+                  box-shadow 0.3s ease,
+                  border-color 0.3s ease,
+                  background-color 0.3s ease;
+    }
+    .platform-btn:hover {
+      transform: translateY(-3px) scale(1.015);
+    }
+    .platform-btn:hover .platform-icon {
+      transform: scale(1.12);
+    }
+    .platform-icon {
+      transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .reveal-up, .reveal-scale {
+        opacity: 1 !important;
+        transform: none !important;
+        transition: none !important;
+      }
+      .animate-float, .animate-blob-center, .animate-blob-drift, .animate-blob-drift-reverse, .btn-shimmer::after, .tech-scanline {
+        animation: none !important;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 dark:bg-[#070b14] text-slate-800 dark:text-slate-200 antialiased font-sans selection:bg-teal-600 selection:text-white transition-colors duration-300">
+
+  <!-- Fixed Navigation Header -->
+  <header id="main-header" class="animate-header fixed top-0 left-0 right-0 z-50 bg-white/80 dark:bg-[#070b14]/80 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 transition-colors duration-300">
+    <div class="max-w-6xl mx-auto px-6 h-16 flex justify-between items-center">
+      <!-- App Logo & Title -->
+      <a href="#hero" class="group text-xl font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-2.5">
+        <img src="favicon.svg" alt="GOOT" class="w-8 h-8 rounded-lg object-contain transition-transform duration-300 group-hover:scale-110 group-hover:rotate-6" />
+        <span>GOOT <span class="text-teal-600 dark:text-teal-400 text-sm font-semibold hidden sm:inline">Get Off On Time</span></span>
+      </a>
+
+      <!-- Menu Links -->
+      <nav class="hidden md:flex items-center space-x-6 text-sm font-medium text-slate-600 dark:text-slate-300">
+        <a href="#hero" data-nav="hero" data-i18n="nav_home" class="nav-link relative py-1 text-teal-600 dark:text-teal-400 font-semibold hover:text-teal-600 dark:hover:text-teal-400 transition">Home</a>
+        <a href="#download" data-nav="download" data-i18n="nav_download" class="nav-link relative py-1 hover:text-teal-600 dark:hover:text-teal-400 transition">Download</a>
+        <a href="#modes" data-nav="modes" data-i18n="nav_modes" class="nav-link relative py-1 hover:text-teal-600 dark:hover:text-teal-400 transition">Modes</a>
+        <a href="#features" data-nav="features" data-i18n="nav_features" class="nav-link relative py-1 hover:text-teal-600 dark:hover:text-teal-400 transition">Features</a>
+        <a href="https://github.com/toanbbpro/GOOT/blob/master/LICENSE" target="_blank" class="text-slate-700 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 font-semibold transition flex items-center gap-1.5">
+          <i class="fa-solid fa-scale-balanced text-xs text-slate-500 dark:text-slate-400"></i> GPL-3.0
+        </a>
+      </nav>
+
+      <!-- Action Buttons -->
+      <div class="flex items-center space-x-2">
+        <button id="lang-toggle" type="button" aria-label="Switch language" title="Vietnamese / English" class="h-9 px-2.5 rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-slate-100/80 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 hover:text-teal-600 dark:hover:text-teal-300 hover:border-slate-300 dark:hover:border-slate-600 text-xs font-bold flex items-center justify-center transition-all duration-300 active:scale-95">
+          EN
+        </button>
+        <button id="theme-toggle" type="button" aria-label="Toggle dark mode" title="Toggle Light / Dark mode" class="w-9 h-9 rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-slate-100/80 dark:bg-slate-900/90 text-slate-600 dark:text-amber-300 hover:text-teal-600 dark:hover:text-amber-200 hover:border-slate-300 dark:hover:border-slate-600 flex items-center justify-center transition-all duration-300 active:scale-95">
+          <i id="theme-icon" class="fa-solid fa-sun text-sm"></i>
+        </button>
+        <a href="https://github.com/toanbbpro/GOOT" target="_blank" title="GitHub Repository" class="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-transform duration-300 hover:scale-110 p-1.5">
+          <i class="fa-brands fa-github text-xl"></i>
+        </a>
+        <a href="#download" data-i18n="nav_download" class="btn-shimmer bg-teal-600 hover:bg-teal-700 text-white px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all duration-300 shadow-sm hover:shadow-md hover:shadow-teal-500/20 active:scale-95">
+          Download
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Right Side Navigation Dots -->
+  <aside aria-label="Quick navigation" class="fixed right-2.5 sm:right-5 top-1/2 -translate-y-1/2 z-40 flex flex-col items-center gap-2.5 bg-white/75 dark:bg-slate-900/75 backdrop-blur-md p-1.5 sm:p-2 rounded-full border border-slate-200/80 dark:border-slate-700/80 shadow-sm transition-all duration-300 hover:scale-105">
+    <a href="#hero" data-section="hero" aria-label="Home" class="dot-nav group relative flex items-center justify-center p-1">
+      <span data-i18n="nav_home" class="hidden md:block absolute right-8 px-2.5 py-1 rounded-md bg-slate-900/95 dark:bg-slate-800 text-white text-[11px] font-medium whitespace-nowrap opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all pointer-events-none shadow-sm border border-slate-700/60">
+        Home
+      </span>
+      <span class="dot-circle w-2 h-5 rounded-full bg-teal-600 ring-4 ring-teal-600/20 transition-all duration-300"></span>
+    </a>
+
+    <a href="#download" data-section="download" aria-label="Download" class="dot-nav group relative flex items-center justify-center p-1">
+      <span data-i18n="nav_download" class="hidden md:block absolute right-8 px-2.5 py-1 rounded-md bg-slate-900/95 dark:bg-slate-800 text-white text-[11px] font-medium whitespace-nowrap opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all pointer-events-none shadow-sm border border-slate-700/60">
+        Download
+      </span>
+      <span class="dot-circle w-2 h-2 rounded-full bg-slate-300 dark:bg-slate-600 group-hover:bg-slate-400 transition-all duration-300"></span>
+    </a>
+
+    <a href="#modes" data-section="modes" aria-label="Modes" class="dot-nav group relative flex items-center justify-center p-1">
+      <span data-i18n="nav_modes" class="hidden md:block absolute right-8 px-2.5 py-1 rounded-md bg-slate-900/95 dark:bg-slate-800 text-white text-[11px] font-medium whitespace-nowrap opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all pointer-events-none shadow-sm border border-slate-700/60">
+        Modes
+      </span>
+      <span class="dot-circle w-2 h-2 rounded-full bg-slate-300 dark:bg-slate-600 group-hover:bg-slate-400 transition-all duration-300"></span>
+    </a>
+
+    <a href="#features" data-section="features" aria-label="Features" class="dot-nav group relative flex items-center justify-center p-1">
+      <span data-i18n="nav_features" class="hidden md:block absolute right-8 px-2.5 py-1 rounded-md bg-slate-900/95 dark:bg-slate-800 text-white text-[11px] font-medium whitespace-nowrap opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all pointer-events-none shadow-sm border border-slate-700/60">
+        Features
+      </span>
+      <span class="dot-circle w-2 h-2 rounded-full bg-slate-300 dark:bg-slate-600 group-hover:bg-slate-400 transition-all duration-300"></span>
+    </a>
+  </aside>
+
+  <!-- ================= SECTION 1: HERO ================= -->
+  <section id="hero" class="snap-section relative overflow-hidden bg-slate-50 dark:bg-[#070b14] transition-colors duration-300">
+    <div class="absolute inset-0 bg-tech-blueprint pointer-events-none"></div>
+    <div class="tech-scanline"></div>
+    <div class="animate-blob-center absolute -top-24 left-1/2 -translate-x-1/2 w-[620px] h-[340px] bg-gradient-to-tr from-teal-300/35 via-sky-200/35 to-transparent dark:from-teal-500/20 dark:via-blue-500/15 dark:to-transparent rounded-full blur-3xl pointer-events-none"></div>
+    <div class="animate-blob-center absolute bottom-6 left-1/2 -translate-x-1/2 w-[360px] h-[320px] bg-teal-500/10 dark:bg-sky-500/10 rounded-full blur-3xl pointer-events-none"></div>
+
+    <div class="relative z-10 full-screen-section flex flex-col justify-between pt-20 md:pt-24 pb-4 md:pb-8 px-6 max-w-5xl mx-auto text-center">
+      <div class="my-auto">
+        <div class="reveal-up">
+          <span class="bg-white/80 dark:bg-slate-900/80 backdrop-blur-xs text-teal-700 dark:text-teal-300 border border-teal-200/80 dark:border-teal-500/30 text-[11px] font-mono font-semibold px-3.5 py-1 rounded-full uppercase tracking-wider inline-flex items-center gap-2 shadow-2xs">
+            <span class="w-1.5 h-1.5 rounded-full bg-teal-600 dark:bg-teal-400 animate-ping"></span>
+            Open Source • Pure Rust • Windows Native
+          </span>
+        </div>
+
+        <h1 class="reveal-up delay-100 text-3xl sm:text-4xl md:text-6xl font-extrabold text-slate-900 dark:text-white mt-4 md:mt-5 tracking-tight">
+          <span data-i18n="hero_title_1">Auto Shutdown &amp; Power Scheduler for</span>
+          <span class="bg-gradient-to-r from-teal-500 via-sky-500 to-blue-600 dark:from-teal-400 dark:via-sky-400 dark:to-blue-400 bg-clip-text text-transparent">Windows</span>
+        </h1>
+
+        <p data-i18n="hero_desc" class="reveal-up delay-200 text-sm sm:text-base md:text-lg text-slate-600 dark:text-slate-300 mt-3 md:mt-4 max-w-2xl mx-auto leading-relaxed">
+          Lightweight Pure-Rust desktop utility for <strong>Countdown</strong>, <strong>Exact Schedule</strong>, <strong>Weekly Repeat</strong>, and <strong>Auto-Close on App Launch</strong> — with password lock, dark mode, and silent system tray support.
+        </p>
+
+        <div class="reveal-up delay-300 mt-5 md:mt-7 flex flex-wrap justify-center items-center gap-3">
+          <a href="#download" class="btn-shimmer inline-flex items-center gap-2.5 px-6 py-3 bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold rounded-xl shadow-lg shadow-teal-500/25 transition-all duration-300 hover:scale-[1.04] hover:shadow-xl hover:shadow-teal-500/35 active:scale-95">
+            <i class="fa-solid fa-download animate-bounce"></i> <span data-i18n="hero_cta">Download for Windows</span>
+          </a>
+          <a href="https://github.com/toanbbpro/GOOT" target="_blank" class="inline-flex items-center gap-2 px-5 py-3 bg-white/90 dark:bg-slate-900/90 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-sm font-semibold rounded-xl shadow-xs transition-all duration-300 hover:scale-[1.02] active:scale-95">
+            <i class="fa-brands fa-github text-base"></i> <span data-i18n="hero_source">View Source</span>
+          </a>
+        </div>
+
+        <!-- 3D Tilt Native Window Mockup (GOOT Dark Mode UI) -->
+        <div class="reveal-scale delay-400 mt-6 md:mt-9 flex justify-center">
+          <div class="animate-float w-full max-w-2xl">
+            <div data-tilt data-tilt-max="7" data-tilt-scale="1.02" class="tilt-element text-left bg-[#0b1120] text-slate-200 rounded-2xl border border-slate-700/80 dark:border-teal-500/30 shadow-2xl shadow-slate-900/30 dark:shadow-teal-950/60 overflow-hidden">
+              <span class="tilt-glare"></span>
+              <!-- Window Titlebar -->
+              <div class="flex items-center justify-between px-4 py-2 bg-[#020617] border-b border-slate-800">
+                <div class="flex items-center gap-2">
+                  <img src="favicon.svg" alt="" class="w-4 h-4" />
+                  <span id="mockup-title" class="text-[11px] font-semibold text-slate-300">GOOT - Get Off On Time</span>
+                </div>
+                <div class="flex items-center gap-2 text-slate-500 text-[10px]">
+                  <i class="fa-solid fa-minus"></i>
+                  <i class="fa-solid fa-xmark"></i>
+                </div>
+              </div>
+              <!-- App Body: Left Sidebar + Main Workspace -->
+              <div class="grid grid-cols-12">
+                <!-- Sidebar -->
+                <div class="col-span-4 sm:col-span-3 bg-[#020617] p-3 border-r border-slate-800/90 flex flex-col justify-between gap-4">
+                  <div class="space-y-1.5">
+                    <div class="flex items-center gap-1.5 mb-2">
+                      <span class="text-sm font-extrabold text-white">GOOT</span>
+                      <span id="mockup-ver" class="text-[9px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-mono">v2.0.3</span>
+                    </div>
+                    <div class="px-2.5 py-1.5 rounded-lg bg-slate-800 border border-teal-500/70 text-[11px] font-semibold text-white">Countdown</div>
+                    <div class="px-2.5 py-1.5 rounded-lg text-[11px] text-slate-400">Schedule</div>
+                    <div class="px-2.5 py-1.5 rounded-lg text-[11px] text-slate-400">Weekly</div>
+                    <div class="px-2.5 py-1.5 rounded-lg text-[11px] text-slate-400">Auto Close</div>
+                  </div>
+                  <div class="space-y-1.5 pt-2 border-t border-slate-800/80">
+                    <div id="mockup-clock" class="font-mono text-sm font-bold text-white">22:30:00</div>
+                    <div class="px-2 py-1 rounded bg-slate-800/90 border border-slate-700 text-[10px] text-slate-300 flex items-center gap-1.5">
+                      <i class="fa-solid fa-moon text-sky-300 text-[9px]"></i> Dark Mode
+                    </div>
+                  </div>
+                </div>
+                <!-- Main Content -->
+                <div class="col-span-8 sm:col-span-9 flex flex-col justify-between">
+                  <div class="p-4 space-y-3">
+                    <div class="flex items-center justify-between gap-2">
+                      <div>
+                        <div class="text-sm font-bold text-slate-50">Countdown</div>
+                        <div class="text-[10px] text-slate-400">Run power action after a countdown timer</div>
+                      </div>
+                      <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-950 border border-emerald-800 text-emerald-300 text-[10px] font-semibold">
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Ready
+                      </span>
+                    </div>
+                    <!-- Card -->
+                    <div class="rounded-xl bg-[#0f172a] border border-slate-700/80 p-4 flex flex-col items-center gap-3">
+                      <div class="flex items-center gap-2 font-mono">
+                        <div class="px-3.5 py-2 rounded-lg bg-slate-800 border border-slate-700 text-lg font-bold text-white">00</div>
+                        <span class="text-slate-400 font-bold">:</span>
+                        <div class="px-3.5 py-2 rounded-lg bg-slate-800 border border-slate-700 text-lg font-bold text-white">30</div>
+                        <span class="text-slate-400 font-bold">:</span>
+                        <div class="px-3.5 py-2 rounded-lg bg-slate-800 border border-slate-700 text-lg font-bold text-white">00</div>
+                      </div>
+                      <div class="flex items-center gap-1.5 text-[10px]">
+                        <span class="px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-slate-200">15m</span>
+                        <span class="px-2.5 py-1 rounded-full bg-teal-950 border border-teal-600 text-teal-200 font-semibold">30m</span>
+                        <span class="px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-slate-200">1h</span>
+                        <span class="px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-slate-200">2h</span>
+                      </div>
+                    </div>
+                  </div>
+                  <!-- Bottom Action Bar -->
+                  <div class="px-4 py-2.5 bg-[#0f172a] border-t border-slate-800 flex items-center justify-between gap-2">
+                    <div class="text-[10px] text-slate-400 flex items-center gap-2">
+                      <span>Action:</span>
+                      <span class="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 font-medium">Shutdown</span>
+                    </div>
+                    <span class="px-5 py-1.5 rounded-lg bg-teal-600 text-white text-[11px] font-bold tracking-wide">START</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <a href="#download" class="inline-block text-slate-400 hover:text-teal-600 dark:hover:text-teal-400 transition animate-bounce py-1 md:py-2">
+        <i class="fa-solid fa-chevron-down text-sm"></i>
+      </a>
+    </div>
+  </section>
+
+  <!-- ================= SECTION 2: DOWNLOAD ================= -->
+  <section id="download" class="snap-section relative overflow-hidden bg-slate-100/95 dark:bg-[#0b1120] border-y border-slate-200/80 dark:border-slate-800/80 transition-colors duration-300">
+    <div class="absolute inset-0 bg-tech-circuit pointer-events-none"></div>
+    <div class="animate-blob-drift absolute -top-32 -right-32 w-96 h-96 bg-teal-200/45 dark:bg-teal-600/15 rounded-full blur-3xl pointer-events-none"></div>
+    <div class="animate-blob-drift-reverse absolute -bottom-32 -left-32 w-96 h-96 bg-blue-200/45 dark:bg-blue-600/15 rounded-full blur-3xl pointer-events-none"></div>
+
+    <div class="relative z-10 full-screen-section flex flex-col justify-between pt-20 pb-4 md:py-20 px-6 max-w-5xl mx-auto">
+      <div class="my-auto">
+        <div class="reveal-up text-center mb-5 md:mb-8">
+          <span class="text-xs font-mono font-bold text-teal-600 dark:text-teal-400 uppercase tracking-widest">// Get Started</span>
+          <h2 data-i18n="dl_title" class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white mt-1">Download GOOT</h2>
+          <p class="text-slate-500 dark:text-slate-400 mt-1 text-xs md:text-sm">
+            <span data-i18n="dl_subtitle">Official Windows x64 builds published on GitHub Releases</span>
+            <span id="latest-version-badge" class="font-semibold text-teal-600 dark:text-teal-400"></span>
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+          <!-- Windows MSI Installer -->
+          <a id="dl-msi" href="https://github.com/toanbbpro/GOOT/releases/latest" target="_blank" class="reveal-up delay-75 platform-btn flex items-center gap-3.5 p-4 bg-slate-950 dark:bg-slate-900/90 hover:bg-slate-900 dark:hover:bg-slate-800 border border-slate-800 dark:border-slate-700/80 hover:border-teal-500/70 rounded-xl text-white shadow-md hover:shadow-xl">
+            <i class="platform-icon fa-brands fa-windows text-teal-400 text-2xl flex-shrink-0"></i>
+            <div class="text-left flex flex-col justify-center">
+              <span data-i18n="dl_msi_sub" class="text-[10px] uppercase tracking-wider text-neutral-300 font-semibold leading-tight">RECOMMENDED • MSI INSTALLER</span>
+              <span id="label-msi" class="text-sm font-bold text-white tracking-tight leading-none mt-1">GOOT-Setup.msi</span>
+            </div>
+          </a>
+
+          <!-- Portable EXE -->
+          <a id="dl-exe" href="https://github.com/toanbbpro/GOOT/releases/latest" target="_blank" class="reveal-up delay-150 platform-btn flex items-center gap-3.5 p-4 bg-slate-950 dark:bg-slate-900/90 hover:bg-slate-900 dark:hover:bg-slate-800 border border-slate-800 dark:border-slate-700/80 hover:border-sky-500/70 rounded-xl text-white shadow-md hover:shadow-xl">
+            <i class="platform-icon fa-solid fa-bolt text-sky-400 text-2xl flex-shrink-0"></i>
+            <div class="text-left flex flex-col justify-center">
+              <span data-i18n="dl_exe_sub" class="text-[10px] uppercase tracking-wider text-neutral-300 font-semibold leading-tight">PORTABLE • NO INSTALL</span>
+              <span id="label-exe" class="text-sm font-bold text-white tracking-tight leading-none mt-1">GOOT.exe</span>
+            </div>
+          </a>
+
+          <!-- All GitHub Releases -->
+          <a href="https://github.com/toanbbpro/GOOT/releases" target="_blank" class="reveal-up delay-200 platform-btn flex items-center gap-3.5 p-4 bg-slate-950 dark:bg-slate-900/90 hover:bg-slate-900 dark:hover:bg-slate-800 border border-slate-800 dark:border-slate-700/80 hover:border-violet-500/70 rounded-xl text-white shadow-md hover:shadow-xl">
+            <i class="platform-icon fa-solid fa-clock-rotate-left text-violet-400 text-2xl flex-shrink-0"></i>
+            <div class="text-left flex flex-col justify-center">
+              <span data-i18n="dl_rel_sub" class="text-[10px] uppercase tracking-wider text-neutral-300 font-semibold leading-tight">CHANGELOG &amp; ALL VERSIONS</span>
+              <span class="text-sm font-bold text-white tracking-tight leading-none mt-1">GitHub Releases</span>
+            </div>
+          </a>
+        </div>
+
+        <!-- Tip Banner -->
+        <div class="reveal-up delay-300 mt-5 bg-teal-50/90 dark:bg-teal-950/35 backdrop-blur-xs border border-teal-200/90 dark:border-teal-700/50 rounded-xl p-3.5 px-4 flex items-start gap-2.5 text-xs text-teal-950 dark:text-teal-200 shadow-2xs">
+          <i class="fa-solid fa-circle-info text-teal-600 dark:text-teal-400 text-base mt-0.5"></i>
+          <span data-i18n="dl_tip">
+            <strong>Silent Background Mode:</strong> Enable <strong>Start with Windows</strong> and <strong>Hide window on startup</strong> in the About tab so GOOT runs quietly in your system tray. Double-click the tray icon anytime to open it.
+          </span>
+        </div>
+
+        <!-- System Requirements Bar -->
+        <div class="reveal-up delay-400 mt-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+          <div class="bg-white/85 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-xl p-3">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Platform</div>
+            <div class="text-xs font-bold text-slate-800 dark:text-slate-100 mt-0.5">Windows 10 / 11 (x64)</div>
+          </div>
+          <div class="bg-white/85 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-xl p-3">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Runtime</div>
+            <div class="text-xs font-bold text-slate-800 dark:text-slate-100 mt-0.5">Zero Dependencies</div>
+          </div>
+          <div class="bg-white/85 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-xl p-3">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Engine</div>
+            <div class="text-xs font-bold text-slate-800 dark:text-slate-100 mt-0.5">Rust + egui + Win32</div>
+          </div>
+          <div class="bg-white/85 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-xl p-3">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Languages</div>
+            <div class="text-xs font-bold text-slate-800 dark:text-slate-100 mt-0.5">Tiếng Việt / English</div>
+          </div>
+        </div>
+      </div>
+
+      <a href="#modes" class="text-center text-slate-400 hover:text-teal-600 dark:hover:text-teal-400 transition animate-bounce py-1 md:py-2">
+        <i class="fa-solid fa-chevron-down text-sm"></i>
+      </a>
+    </div>
+  </section>
+
+  <!-- ================= SECTION 3: MODES & POWER ACTIONS ================= -->
+  <section id="modes" class="snap-section relative overflow-hidden bg-white dark:bg-[#090e1a] transition-colors duration-300">
+    <div class="absolute inset-0 bg-tech-matrix pointer-events-none"></div>
+    <div class="animate-blob-center absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[90%] max-w-5xl h-72 bg-gradient-to-r from-teal-200/35 via-blue-100/35 to-violet-200/35 dark:from-teal-500/10 dark:via-blue-500/10 dark:to-violet-500/10 rounded-full blur-3xl pointer-events-none"></div>
+
+    <div class="relative z-10 full-screen-section flex flex-col justify-between pt-20 pb-4 md:py-20 px-6 max-w-6xl mx-auto">
+      <div class="my-auto w-full">
+        <div class="reveal-up text-center mb-6 md:mb-8">
+          <span class="text-xs font-mono font-bold text-teal-600 dark:text-teal-400 uppercase tracking-widest">// Scheduling</span>
+          <h2 data-i18n="modes_title" class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white mt-1">4 Flexible Trigger Modes</h2>
+          <p data-i18n="modes_sub" class="text-slate-500 dark:text-slate-400 mt-1 text-xs md:text-sm">Combine any scheduling mode with 6 native Windows power actions</p>
+        </div>
+
+        <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
+          <!-- Countdown -->
+          <div data-tilt data-tilt-max="8" data-tilt-scale="1.02" class="reveal-up delay-75 tilt-element feature-card bg-white/90 dark:bg-slate-900/85 backdrop-blur-md p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm">
+            <div class="tilt-glare"></div>
+            <div class="feature-icon w-10 h-10 bg-teal-50 dark:bg-teal-500/15 text-teal-600 dark:text-teal-400 border border-teal-100 dark:border-teal-500/30 rounded-xl flex items-center justify-center text-lg mb-3">
+              <i class="fa-solid fa-hourglass-half"></i>
+            </div>
+            <h3 data-i18n="m1_title" class="text-base font-bold text-slate-900 dark:text-white">Countdown</h3>
+            <p data-i18n="m1_desc" class="text-slate-600 dark:text-slate-300 text-xs mt-1.5 leading-relaxed">
+              Set hours, minutes, seconds or tap quick presets (15m, 30m, 1h, 2h) to trigger automatically when the timer reaches zero.
+            </p>
+          </div>
+
+          <!-- Schedule -->
+          <div data-tilt data-tilt-max="8" data-tilt-scale="1.02" class="reveal-up delay-150 tilt-element feature-card bg-white/90 dark:bg-slate-900/85 backdrop-blur-md p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm">
+            <div class="tilt-glare"></div>
+            <div class="feature-icon w-10 h-10 bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-500/30 rounded-xl flex items-center justify-center text-lg mb-3">
+              <i class="fa-solid fa-clock"></i>
+            </div>
+            <h3 data-i18n="m2_title" class="text-base font-bold text-slate-900 dark:text-white">Exact Schedule</h3>
+            <p data-i18n="m2_desc" class="text-slate-600 dark:text-slate-300 text-xs mt-1.5 leading-relaxed">
+              Pick an exact time of day (HH:MM:SS). If the chosen time has already passed today, GOOT automatically schedules it for tomorrow.
+            </p>
+          </div>
+
+          <!-- Weekly -->
+          <div data-tilt data-tilt-max="8" data-tilt-scale="1.02" class="reveal-up delay-200 tilt-element feature-card bg-white/90 dark:bg-slate-900/85 backdrop-blur-md p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm">
+            <div class="tilt-glare"></div>
+            <div class="feature-icon w-10 h-10 bg-violet-50 dark:bg-violet-500/15 text-violet-600 dark:text-violet-400 border border-violet-100 dark:border-violet-500/30 rounded-xl flex items-center justify-center text-lg mb-3">
+              <i class="fa-solid fa-calendar-week"></i>
+            </div>
+            <h3 data-i18n="m3_title" class="text-base font-bold text-slate-900 dark:text-white">Weekly Repeat</h3>
+            <p data-i18n="m3_desc" class="text-slate-600 dark:text-slate-300 text-xs mt-1.5 leading-relaxed">
+              Repeat on selected weekdays (Mon–Fri, Select All, or custom) and automatically resume after every Windows reboot.
+            </p>
+          </div>
+
+          <!-- Process Watch -->
+          <div data-tilt data-tilt-max="8" data-tilt-scale="1.02" class="reveal-up delay-300 tilt-element feature-card bg-white/90 dark:bg-slate-900/85 backdrop-blur-md p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm">
+            <div class="tilt-glare"></div>
+            <div class="feature-icon w-10 h-10 bg-amber-50 dark:bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-100 dark:border-amber-500/30 rounded-xl flex items-center justify-center text-lg mb-3">
+              <i class="fa-solid fa-eye"></i>
+            </div>
+            <h3 data-i18n="m4_title" class="text-base font-bold text-slate-900 dark:text-white">Auto Close on App</h3>
+            <p data-i18n="m4_desc" class="text-slate-600 dark:text-slate-300 text-xs mt-1.5 leading-relaxed">
+              Type or pick a running process name — triggers your chosen power action immediately when that application is detected.
+            </p>
+          </div>
+        </div>
+
+        <!-- Supported Power Actions Table -->
+        <div class="reveal-up delay-300 overflow-x-auto rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-900/85 backdrop-blur-md shadow-xs">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700/80">
+              <tr>
+                <th data-i18n="tbl_action" class="px-4 py-2.5 font-semibold">Power Action</th>
+                <th data-i18n="tbl_api" class="px-4 py-2.5 font-semibold">Execution</th>
+                <th data-i18n="tbl_warn" class="px-4 py-2.5 font-semibold">30s Warning</th>
+                <th data-i18n="tbl_use" class="px-4 py-2.5 font-semibold">Best For</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 dark:divide-slate-800 text-slate-600 dark:text-slate-300">
+              <tr>
+                <td class="px-4 py-2 font-semibold text-slate-900 dark:text-white">Shutdown / Restart</td>
+                <td class="px-4 py-2 font-mono text-teal-700 dark:text-teal-300">Win32 ExitWindowsEx</td>
+                <td class="px-4 py-2 text-emerald-600 dark:text-emerald-400 font-semibold">Yes</td>
+                <td data-i18n="tbl_r1" class="px-4 py-2">Overnight downloads, end-of-day office PCs, bedtime cutoff</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-semibold text-slate-900 dark:text-white">Sleep / Hibernate</td>
+                <td class="px-4 py-2 font-mono text-teal-700 dark:text-teal-300">SetSuspendState</td>
+                <td class="px-4 py-2 text-emerald-600 dark:text-emerald-400 font-semibold">Yes</td>
+                <td data-i18n="tbl_r2" class="px-4 py-2">Saving power while preserving open tabs &amp; work session</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-semibold text-slate-900 dark:text-white">Lock / Log Off</td>
+                <td class="px-4 py-2 font-mono text-teal-700 dark:text-teal-300">LockWorkStation / EWX_LOGOFF</td>
+                <td class="px-4 py-2 text-emerald-600 dark:text-emerald-400 font-semibold">Yes</td>
+                <td data-i18n="tbl_r3" class="px-4 py-2">Parental control, shared computers, quick screen lock</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <a href="#features" class="text-center text-slate-400 hover:text-teal-600 dark:hover:text-teal-400 transition animate-bounce py-1 md:py-2">
+        <i class="fa-solid fa-chevron-down text-sm"></i>
+      </a>
+    </div>
+  </section>
+
+  <!-- ================= SECTION 4: FEATURES & FOOTER ================= -->
+  <section id="features" class="relative overflow-hidden bg-slate-50 dark:bg-[#060911] border-t border-slate-200/70 dark:border-slate-800/80 transition-colors duration-300">
+    <div class="absolute inset-0 bg-tech-mesh pointer-events-none"></div>
+    <div class="animate-blob-drift absolute top-12 left-10 w-80 h-80 bg-teal-200/35 dark:bg-teal-600/15 rounded-full blur-3xl pointer-events-none"></div>
+    <div class="animate-blob-drift-reverse absolute bottom-16 right-10 w-80 h-80 bg-blue-200/35 dark:bg-blue-600/15 rounded-full blur-3xl pointer-events-none"></div>
+
+    <div class="relative z-10 py-20 px-6 max-w-6xl mx-auto">
+      <div class="reveal-up text-center mb-8 md:mb-12">
+        <span class="text-xs font-mono font-bold text-teal-600 dark:text-teal-400 uppercase tracking-widest">// Architecture</span>
+        <h2 data-i18n="feat_title" class="text-2xl sm:text-3xl md:text-4xl font-extrabold text-slate-900 dark:text-white mt-1">Built for Reliability &amp; Simplicity</h2>
+        <p data-i18n="feat_sub" class="text-slate-500 dark:text-slate-400 mt-2 text-xs md:text-sm max-w-2xl mx-auto">Rewritten in Rust v2 for instant startup, tiny memory footprint, and rock-solid Windows integration</p>
+      </div>
+
+      <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+        <div data-tilt data-tilt-max="8" data-tilt-scale="1.02" class="reveal-up delay-75 tilt-element feature-card bg-white/85 dark:bg-slate-900/85 backdrop-blur-md p-5 sm:p-6 rounded-2xl border border-slate-200/70 dark:border-slate-800 shadow-sm">
+          <div class="tilt-glare"></div>
+          <div class="feature-icon w-10 h-10 bg-teal-50 dark:bg-teal-500/15 text-teal-600 dark:text-teal-400 border border-teal-100 dark:border-teal-500/30 rounded-xl flex items-center justify-center text-lg mb-3.5 shadow-2xs">
+            <i class="fa-solid fa-feather-pointed"></i>
+          </div>
+          <h3 data-i18n="f1_title" class="text-base font-bold text-slate-900 dark:text-white mb-1">Pure Rust, Zero Bloat</h3>
+          <p data-i18n="f1_desc" class="text-slate-600 dark:text-slate-300 text-xs leading-relaxed">
+            No .NET Framework, no Electron, no WebView2. Compiles to a compact standalone native binary with LTO &amp; size optimization.
+          </p>
+        </div>
+
+        <div data-tilt data-tilt-max="8" data-tilt-scale="1.02" class="reveal-up delay-150 tilt-element feature-card bg-white/85 dark:bg-slate-900/85 backdrop-blur-md p-5 sm:p-6 rounded-2xl border border-slate-200/70 dark:border-slate-800 shadow-sm">
+          <div class="tilt-glare"></div>
+          <div class="feature-icon w-10 h-10 bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-500/30 rounded-xl flex items-center justify-center text-lg mb-3.5 shadow-2xs">
+            <i class="fa-solid fa-window-minimize"></i>
+          </div>
+          <h3 data-i18n="f2_title" class="text-base font-bold text-slate-900 dark:text-white mb-1">System Tray &amp; Start Hidden</h3>
+          <p data-i18n="f2_desc" class="text-slate-600 dark:text-slate-300 text-xs leading-relaxed">
+            Minimize or close to the Windows tray seamlessly. Optional Start with Windows + Hide window on startup keeps your desktop clutter-free.
+          </p>
+        </div>
+
+        <div data-tilt data-tilt-max="8" data-tilt-scale="1.02" class="reveal-up delay-200 tilt-element feature-card bg-white/85 dark:bg-slate-900/85 backdrop-blur-md p-5 sm:p-6 rounded-2xl border border-slate-200/70 dark:border-slate-800 shadow-sm">
+          <div class="tilt-glare"></div>
+          <div class="feature-icon w-10 h-10 bg-red-50 dark:bg-red-500/15 text-red-600 dark:text-red-400 border border-red-100 dark:border-red-500/30 rounded-xl flex items-center justify-center text-lg mb-3.5 shadow-2xs">
+            <i class="fa-solid fa-lock"></i>
+          </div>
+          <h3 data-i18n="f3_title" class="text-base font-bold text-slate-900 dark:text-white mb-1">Salted SHA-256 Password Lock</h3>
+          <p data-i18n="f3_desc" class="text-slate-600 dark:text-slate-300 text-xs leading-relaxed">
+            Protect active timers and prevent unauthorized stop or tray exit using salted SHA-256 password hashing with Enter/Esc modal UX.
+          </p>
+        </div>
+
+        <div data-tilt data-tilt-max="8" data-tilt-scale="1.02" class="reveal-up delay-75 tilt-element feature-card bg-white/85 dark:bg-slate-900/85 backdrop-blur-md p-5 sm:p-6 rounded-2xl border border-slate-200/70 dark:border-slate-800 shadow-sm">
+          <div class="tilt-glare"></div>
+          <div class="feature-icon w-10 h-10 bg-violet-50 dark:bg-violet-500/15 text-violet-600 dark:text-violet-400 border border-violet-100 dark:border-violet-500/30 rounded-xl flex items-center justify-center text-lg mb-3.5 shadow-2xs">
+            <i class="fa-solid fa-circle-half-stroke"></i>
+          </div>
+          <h3 data-i18n="f4_title" class="text-base font-bold text-slate-900 dark:text-white mb-1">Modern Dark &amp; Light UI</h3>
+          <p data-i18n="f4_desc" class="text-slate-600 dark:text-slate-300 text-xs leading-relaxed">
+            Crafted with high-contrast Slate Dark &amp; Light themes and instant Vietnamese / English switching saved automatically to Registry.
+          </p>
+        </div>
+
+        <div data-tilt data-tilt-max="8" data-tilt-scale="1.02" class="reveal-up delay-150 tilt-element feature-card bg-white/85 dark:bg-slate-900/85 backdrop-blur-md p-5 sm:p-6 rounded-2xl border border-slate-200/70 dark:border-slate-800 shadow-sm">
+          <div class="tilt-glare"></div>
+          <div class="feature-icon w-10 h-10 bg-sky-50 dark:bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-100 dark:border-sky-500/30 rounded-xl flex items-center justify-center text-lg mb-3.5 shadow-2xs">
+            <i class="fa-solid fa-arrows-rotate"></i>
+          </div>
+          <h3 data-i18n="f5_title" class="text-base font-bold text-slate-900 dark:text-white mb-1">One-Click Auto-Update</h3>
+          <p data-i18n="f5_desc" class="text-slate-600 dark:text-slate-300 text-xs leading-relaxed">
+            Checks GitHub Releases automatically on launch or on demand, downloads the latest build, and applies the update cleanly.
+          </p>
+        </div>
+
+        <div data-tilt data-tilt-max="8" data-tilt-scale="1.02" class="reveal-up delay-200 tilt-element feature-card bg-white/85 dark:bg-slate-900/85 backdrop-blur-md p-5 sm:p-6 rounded-2xl border border-slate-200/70 dark:border-slate-800 shadow-sm">
+          <div class="tilt-glare"></div>
+          <div class="feature-icon w-10 h-10 bg-amber-50 dark:bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-100 dark:border-amber-500/30 rounded-xl flex items-center justify-center text-lg mb-3.5 shadow-2xs">
+            <i class="fa-solid fa-code-branch"></i>
+          </div>
+          <h3 data-i18n="f6_title" class="text-base font-bold text-slate-900 dark:text-white mb-1">GPL-3.0 Open Source</h3>
+          <p data-i18n="f6_desc" class="text-slate-600 dark:text-slate-300 text-xs leading-relaxed">
+            100% free and transparent source code on GitHub with automated CI builds for both portable EXE and WiX MSI installers.
+          </p>
+        </div>
+      </div>
+
+      <!-- Footer -->
+      <footer class="reveal-up delay-200 w-full py-6 mt-12 md:mt-16 border-t border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row justify-between items-center text-xs text-slate-500 dark:text-slate-400 gap-3">
+        <p>© 2026 GOOT — Get Off On Time. Developed by <a href="https://github.com/toanbbpro" target="_blank" class="text-slate-700 dark:text-slate-200 font-medium hover:text-teal-600 dark:hover:text-teal-400 hover:underline transition">toanbbpro</a>.</p>
+        <div class="flex flex-wrap justify-center gap-4 sm:gap-5">
+          <a href="https://toanbbpro.github.io/GOOT/" class="text-teal-600 dark:text-teal-400 font-semibold hover:underline">Homepage</a>
+          <a href="https://github.com/toanbbpro/GOOT" target="_blank" class="hover:text-slate-800 dark:hover:text-white transition">GitHub Repo</a>
+          <a href="https://github.com/toanbbpro/GOOT/releases" target="_blank" class="hover:text-slate-800 dark:hover:text-white transition">Releases</a>
+          <a href="https://github.com/toanbbpro/GOOT/blob/master/LICENSE" target="_blank" class="hover:text-slate-800 dark:hover:text-white transition">License (GPL-3.0)</a>
+          <a href="https://github.com/toanbbpro/GOOT/issues" target="_blank" class="hover:text-slate-800 dark:hover:text-white transition">Issues / Feedback</a>
+        </div>
+      </footer>
+    </div>
+  </section>
+
+  <!-- Animations, Theme Toggle, Bilingual Toggle, 3D Tilt, Dots & Live GitHub Release Fetch -->
+  <script>
+    const I18N = {
+      en: {
+        nav_home: 'Home',
+        nav_download: 'Download',
+        nav_modes: 'Modes',
+        nav_features: 'Features',
+        hero_title_1: 'Auto Shutdown & Power Scheduler for',
+        hero_desc: 'Lightweight Pure-Rust desktop utility for <strong>Countdown</strong>, <strong>Exact Schedule</strong>, <strong>Weekly Repeat</strong>, and <strong>Auto-Close on App Launch</strong> — with password lock, dark mode, and silent system tray support.',
+        hero_cta: 'Download for Windows',
+        hero_source: 'View Source',
+        dl_title: 'Download GOOT',
+        dl_subtitle: 'Official Windows x64 builds published on GitHub Releases',
+        dl_msi_sub: 'RECOMMENDED • MSI INSTALLER',
+        dl_exe_sub: 'PORTABLE • NO INSTALL',
+        dl_rel_sub: 'CHANGELOG & ALL VERSIONS',
+        dl_tip: '<strong>Silent Background Mode:</strong> Enable <strong>Start with Windows</strong> and <strong>Hide window on startup</strong> in the About tab so GOOT runs quietly in your system tray. Double-click the tray icon anytime to open it.',
+        modes_title: '4 Flexible Trigger Modes',
+        modes_sub: 'Combine any scheduling mode with 6 native Windows power actions',
+        m1_title: 'Countdown',
+        m1_desc: 'Set hours, minutes, seconds or tap quick presets (15m, 30m, 1h, 2h) to trigger automatically when the timer reaches zero.',
+        m2_title: 'Exact Schedule',
+        m2_desc: 'Pick an exact time of day (HH:MM:SS). If the chosen time has already passed today, GOOT automatically schedules it for tomorrow.',
+        m3_title: 'Weekly Repeat',
+        m3_desc: 'Repeat on selected weekdays (Mon–Fri, Select All, or custom) and automatically resume after every Windows reboot.',
+        m4_title: 'Auto Close on App',
+        m4_desc: 'Type or pick a running process name — triggers your chosen power action immediately when that application is detected.',
+        tbl_action: 'Power Action',
+        tbl_api: 'Execution',
+        tbl_warn: '30s Warning',
+        tbl_use: 'Best For',
+        tbl_r1: 'Overnight downloads, end-of-day office PCs, bedtime cutoff',
+        tbl_r2: 'Saving power while preserving open tabs & work session',
+        tbl_r3: 'Parental control, shared computers, quick screen lock',
+        feat_title: 'Built for Reliability & Simplicity',
+        feat_sub: 'Rewritten in Rust v2 for instant startup, tiny memory footprint, and rock-solid Windows integration',
+        f1_title: 'Pure Rust, Zero Bloat',
+        f1_desc: 'No .NET Framework, no Electron, no WebView2. Compiles to a compact standalone native binary with LTO & size optimization.',
+        f2_title: 'System Tray & Start Hidden',
+        f2_desc: 'Minimize or close to the Windows tray seamlessly. Optional Start with Windows + Hide window on startup keeps your desktop clutter-free.',
+        f3_title: 'Salted SHA-256 Password Lock',
+        f3_desc: 'Protect active timers and prevent unauthorized stop or tray exit using salted SHA-256 password hashing with Enter/Esc modal UX.',
+        f4_title: 'Modern Dark & Light UI',
+        f4_desc: 'Crafted with high-contrast Slate Dark & Light themes and instant Vietnamese / English switching saved automatically to Registry.',
+        f5_title: 'One-Click Auto-Update',
+        f5_desc: 'Checks GitHub Releases automatically on launch or on demand, downloads the latest build, and applies the update cleanly.',
+        f6_title: 'GPL-3.0 Open Source',
+        f6_desc: '100% free and transparent source code on GitHub with automated CI builds for both portable EXE and WiX MSI installers.',
+      },
+      vi: {
+        nav_home: 'Trang chủ',
+        nav_download: 'Tải về',
+        nav_modes: 'Chế độ',
+        nav_features: 'Tính năng',
+        hero_title_1: 'Hẹn Giờ Tắt Máy Thông Minh Cho',
+        hero_desc: 'Tiện ích Windows viết thuần bằng Rust hỗ trợ <strong>Đếm ngược</strong>, <strong>Chọn giờ</strong>, <strong>Lịch tuần</strong> và <strong>Tắt khi mở app</strong> — có khóa mật khẩu, giao diện tối và chạy ẩn khay hệ thống.',
+        hero_cta: 'Tải bản cho Windows',
+        hero_source: 'Xem mã nguồn',
+        dl_title: 'Tải xuống GOOT',
+        dl_subtitle: 'Bản build Windows x64 chính thức phát hành trên GitHub Releases',
+        dl_msi_sub: 'KHUYÊN DÙNG • BỘ CÀI MSI',
+        dl_exe_sub: 'BẢN PORTABLE • CHẠY NGAY',
+        dl_rel_sub: 'LỊCH SỬ & TẤT CẢ PHIÊN BẢN',
+        dl_tip: '<strong>Chạy nền gọn nhẹ:</strong> Bật <strong>Chạy cùng Windows</strong> và <strong>Ẩn cửa sổ khi khởi động</strong> trong tab Giới thiệu để GOOT tự ẩn xuống khay hệ thống. Nhấp đúp icon khay bất cứ lúc nào để mở lại.',
+        modes_title: '4 Chế Độ Hẹn Giờ Linh Hoạt',
+        modes_sub: 'Kết hợp linh hoạt với 6 hành động nguồn Windows gốc',
+        m1_title: 'Đếm ngược',
+        m1_desc: 'Đặt giờ, phút, giây hoặc chọn nhanh (15m, 30m, 1h, 2h) để tự động thực thi khi hết thời gian.',
+        m2_title: 'Chọn mốc giờ',
+        m2_desc: 'Chọn chính xác thời điểm trong ngày (HH:MM:SS). Nếu giờ đã qua trong ngày, app tự động đặt sang ngày mai.',
+        m3_title: 'Lịch lặp hàng tuần',
+        m3_desc: 'Lặp tự động theo các ngày trong tuần (T2–T6, Chọn tất cả hoặc tùy chọn) và tự khôi phục sau mỗi lần khởi động lại.',
+        m4_title: 'Tắt khi mở app',
+        m4_desc: 'Gõ hoặc chọn ứng dụng đang chạy — tự động kích hoạt hành động nguồn ngay khi phát hiện tiến trình đó khởi chạy.',
+        tbl_action: 'Hành động nguồn',
+        tbl_api: 'Cơ chế thực thi',
+        tbl_warn: 'Cảnh báo 30s',
+        tbl_use: 'Phù hợp cho',
+        tbl_r1: 'Tải file qua đêm, tự tắt máy văn phòng, giới hạn giờ ngủ',
+        tbl_r2: 'Tiết kiệm điện nhưng vẫn giữ nguyên tab và phiên làm việc',
+        tbl_r3: 'Kiểm soát thời gian dùng máy, máy tính dùng chung, khóa nhanh',
+        feat_title: 'Thiết Kế Gọn Nhẹ & Bền Bỉ',
+        feat_sub: 'Viết lại bằng Rust v2 giúp khởi động tức thì, tốn cực ít RAM và tích hợp sâu với Windows',
+        f1_title: 'Thuần Rust, Không Cồng Kềnh',
+        f1_desc: 'Không cần .NET Framework, không Electron, không WebView2. Đóng gói gọn nhẹ tối ưu dung lượng với LTO.',
+        f2_title: 'Khay Hệ Thống & Ẩn Khi Mở',
+        f2_desc: 'Thu gọn mượt mà xuống khay hệ thống. Tùy chọn Chạy cùng Windows + Ẩn cửa sổ khi khởi động giúp màn hình luôn gọn gàng.',
+        f3_title: 'Khóa Mật Khẩu SHA-256 Muối',
+        f3_desc: 'Bảo vệ tác vụ đang chạy và chặn thoát trái phép bằng mật khẩu băm SHA-256 có muối, hỗ trợ xác nhận nhanh bằng phím Enter/Esc.',
+        f4_title: 'Giao Diện Tối & Sáng Hiện Đại',
+        f4_desc: 'Bảng màu Slate Dark/Light tương phản cao chuẩn WCAG, chuyển đổi tức thì Việt / Anh và tự động lưu vào Registry.',
+        f5_title: 'Cập Nhật Tự Động 1 Chạm',
+        f5_desc: 'Tự kiểm tra phiên bản mới trên GitHub Releases khi khởi động hoặc theo yêu cầu, tải và cài đặt gọn gàng.',
+        f6_title: 'Mã Nguồn Mở GPL-3.0',
+        f6_desc: 'Miễn phí 100% và minh bạch trên GitHub với quy trình CI tự động build cả bản Portable EXE lẫn bộ cài WiX MSI.',
+      }
+    };
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      // 0. Theme Toggle
+      const htmlEl = document.documentElement;
+      const themeToggle = document.getElementById('theme-toggle');
+      const themeIcon = document.getElementById('theme-icon');
+
+      const syncThemeIcon = () => {
+        if (!themeIcon) return;
+        const isDark = htmlEl.classList.contains('dark');
+        themeIcon.className = isDark ? 'fa-solid fa-sun text-sm' : 'fa-solid fa-moon text-sm';
+      };
+      syncThemeIcon();
+
+      if (themeToggle) {
+        themeToggle.addEventListener('click', () => {
+          const nextDark = !htmlEl.classList.contains('dark');
+          htmlEl.classList.toggle('dark', nextDark);
+          try {
+            localStorage.setItem('goot-theme', nextDark ? 'dark' : 'light');
+          } catch (_) {}
+          syncThemeIcon();
+        });
+      }
+
+      // 0b. Language Toggle (EN / VI)
+      const langToggle = document.getElementById('lang-toggle');
+      let currentLang = 'en';
+      try {
+        const savedLang = localStorage.getItem('goot-lang');
+        if (savedLang === 'vi' || savedLang === 'en') {
+          currentLang = savedLang;
+        } else if (navigator.language && navigator.language.toLowerCase().startsWith('vi')) {
+          currentLang = 'vi';
+        }
+      } catch (_) {}
+
+      const applyLang = (lang) => {
+        const dict = I18N[lang] || I18N.en;
+        document.documentElement.lang = lang;
+        if (langToggle) langToggle.textContent = lang === 'vi' ? 'VI' : 'EN';
+        document.querySelectorAll('[data-i18n]').forEach(el => {
+          const key = el.getAttribute('data-i18n');
+          if (dict[key]) el.innerHTML = dict[key];
+        });
+      };
+      applyLang(currentLang);
+
+      if (langToggle) {
+        langToggle.addEventListener('click', () => {
+          currentLang = currentLang === 'en' ? 'vi' : 'en';
+          try { localStorage.setItem('goot-lang', currentLang); } catch (_) {}
+          applyLang(currentLang);
+        });
+      }
+
+      // Live clock inside Hero Mockup
+      const mockupClock = document.getElementById('mockup-clock');
+      const tickClock = () => {
+        if (!mockupClock) return;
+        const d = new Date();
+        mockupClock.textContent = d.toTimeString().slice(0, 8);
+      };
+      tickClock();
+      setInterval(tickClock, 1000);
+
+      // 1. Scroll Reveal
+      const revealElements = document.querySelectorAll('.reveal-up, .reveal-scale');
+      const revealObserver = new IntersectionObserver((entries) => {
+        entries.forEach(entry => {
+          if (entry.isIntersecting) entry.target.classList.add('is-visible');
+        });
+      }, { threshold: 0.12, rootMargin: '0px 0px -30px 0px' });
+      revealElements.forEach(el => revealObserver.observe(el));
+
+      // 2. 3D Tilt & Glare Effect
+      if (window.matchMedia('(pointer: fine)').matches) {
+        document.querySelectorAll('[data-tilt]').forEach(el => {
+          const maxTilt = Number.parseFloat(el.dataset.tiltMax) || 8;
+          const scale = Number.parseFloat(el.dataset.tiltScale) || 1.02;
+          const glare = el.querySelector('.tilt-glare');
+
+          el.addEventListener('mouseenter', () => {
+            el.style.transition = 'transform 0.12s ease-out, box-shadow 0.35s ease, border-color 0.35s ease';
+          });
+          el.addEventListener('mousemove', (e) => {
+            const rect = el.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            const rotateX = ((y - rect.height / 2) / (rect.height / 2)) * -maxTilt;
+            const rotateY = ((x - rect.width / 2) / (rect.width / 2)) * maxTilt;
+            el.style.transform = `perspective(900px) rotateX(${rotateX.toFixed(2)}deg) rotateY(${rotateY.toFixed(2)}deg) scale3d(${scale}, ${scale}, ${scale})`;
+            if (glare) {
+              glare.style.background = `radial-gradient(circle at ${(x / rect.width) * 100}% ${(y / rect.height) * 100}%, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0) 65%)`;
+            }
+          });
+          el.addEventListener('mouseleave', () => {
+            el.style.transition = 'transform 0.55s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.35s ease, border-color 0.35s ease';
+            el.style.transform = 'perspective(900px) rotateX(0deg) rotateY(0deg) scale3d(1, 1, 1)';
+          });
+        });
+      }
+
+      // 3. Snap Mode Toggle
+      const modesSection = document.getElementById('modes');
+      let snapDisabled = false;
+      function setSnapMode(disabled) {
+        if (disabled === snapDisabled) return;
+        snapDisabled = disabled;
+        htmlEl.style.scrollSnapType = disabled ? 'none' : 'y mandatory';
+      }
+      function getSnapOffThreshold() {
+        return modesSection.offsetTop + modesSection.offsetHeight - window.innerHeight;
+      }
+      function maybeDisableSnap() {
+        if (!snapDisabled && window.scrollY >= getSnapOffThreshold() - 5) {
+          setSnapMode(true);
+        }
+      }
+      window.addEventListener('wheel', (e) => { if (e.deltaY > 0) maybeDisableSnap(); }, { passive: true });
+      window.addEventListener('touchmove', maybeDisableSnap, { passive: true });
+      window.addEventListener('scroll', () => {
+        const header = document.getElementById('main-header');
+        header.classList.toggle('shadow-sm', window.scrollY > 15);
+        if (snapDisabled && window.scrollY < modesSection.offsetTop - 5) {
+          setSnapMode(false);
+        }
+      }, { passive: true });
+      if (window.scrollY >= getSnapOffThreshold() - 5) setSnapMode(true);
+
+      // 4. Navigation Dots & Header Active Link
+      const sections = document.querySelectorAll('.snap-section, #features');
+      const dotNavs = document.querySelectorAll('.dot-nav');
+      const navLinks = document.querySelectorAll('.nav-link');
+      const updateActiveIndicator = (activeId) => {
+        dotNavs.forEach(dot => {
+          const circle = dot.querySelector('.dot-circle');
+          circle.className = dot.dataset.section === activeId
+            ? 'dot-circle w-2 h-5 rounded-full bg-teal-600 ring-4 ring-teal-600/20 transition-all duration-300'
+            : 'dot-circle w-2 h-2 rounded-full bg-slate-300 dark:bg-slate-600 group-hover:bg-slate-400 transition-all duration-300';
+        });
+        navLinks.forEach(link => {
+          const active = link.dataset.nav === activeId;
+          link.classList.toggle('text-teal-600', active);
+          link.classList.toggle('dark:text-teal-400', active);
+          link.classList.toggle('font-semibold', active);
+        });
+      };
+      const sectionObserver = new IntersectionObserver((entries) => {
+        entries.forEach(entry => {
+          if (entry.isIntersecting) updateActiveIndicator(entry.target.id);
+        });
+      }, { threshold: 0.25 });
+      sections.forEach(s => sectionObserver.observe(s));
+
+      // 5. Fetch Latest GitHub Release Assets
+      try {
+        const resp = await fetch('https://api.github.com/repos/toanbbpro/GOOT/releases/latest');
+        if (!resp.ok) return;
+        const release = await resp.json();
+        const tag = release.tag_name || '';
+        if (tag) {
+          const badge = document.getElementById('latest-version-badge');
+          if (badge) badge.textContent = `(${tag})`;
+          const mVer = document.getElementById('mockup-ver');
+          if (mVer) mVer.textContent = tag;
+          const mTitle = document.getElementById('mockup-title');
+          if (mTitle) mTitle.textContent = `GOOT - Get Off On Time (${tag})`;
+        }
+        const assets = release.assets || [];
+        const msiAsset = assets.find(a => a.name.toLowerCase().endsWith('.msi'));
+        const exeAsset = assets.find(a => a.name.toLowerCase().endsWith('.exe'));
+
+        if (msiAsset) {
+          const dl = document.getElementById('dl-msi');
+          const lbl = document.getElementById('label-msi');
+          if (dl) dl.href = msiAsset.browser_download_url;
+          if (lbl) {
+            const mib = msiAsset.size ? ` • ${(msiAsset.size / (1024 * 1024)).toFixed(1)} MiB` : '';
+            lbl.textContent = `GOOT ${tag} Setup (.msi)${mib}`;
+          }
+        }
+        if (exeAsset) {
+          const dl = document.getElementById('dl-exe');
+          const lbl = document.getElementById('label-exe');
+          if (dl) dl.href = exeAsset.browser_download_url;
+          if (lbl) {
+            const mib = exeAsset.size ? ` • ${(exeAsset.size / (1024 * 1024)).toFixed(1)} MiB` : '';
+            lbl.textContent = `GOOT ${tag} Portable (.exe)${mib}`;
+          }
+        }
+      } catch (err) {
+        console.error('Could not fetch latest GitHub release:', err);
+      }
+    });
+  </script>
+</body>
+</html>
