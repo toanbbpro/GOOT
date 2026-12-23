@@ -100,29 +100,33 @@ pub fn download_and_apply(download_url: &str) -> bool {
         return false;
     }
 
-    if is_msi {
-        let launched = Command::new("msiexec.exe")
-            .arg("/i")
-            .arg(&temp_path)
-            .arg("/passive")
-            .spawn()
-            .is_ok();
-        if !launched {
-            let _ = std::fs::remove_file(&temp_path);
-        }
-        return launched;
-    }
-
     let esc = |p: &std::path::Path| p.to_string_lossy().replace('\'', "''");
     let pid = std::process::id();
-    let script = format!(
-        "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
-         Move-Item -Force '{}' '{}'; \
-         Start-Process '{}'",
-        esc(&temp_path),
-        esc(&exe_path),
-        esc(&exe_path)
-    );
+    let script = if is_msi {
+        format!(
+            "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
+             $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i','{}','/passive' -Wait -PassThru; \
+             Remove-Item -Force '{}' -ErrorAction SilentlyContinue; \
+             if ($p -and ($p.ExitCode -eq 0 -or $p.ExitCode -eq 3010)) {{ \
+                 Start-Process -FilePath '{}' -ArgumentList '--show' \
+             }}",
+            esc(&temp_path),
+            esc(&temp_path),
+            esc(&exe_path)
+        )
+    } else {
+        format!(
+            "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
+             for ($i = 0; $i -lt 15; $i++) {{ \
+                 try {{ Move-Item -Force '{}' '{}' -ErrorAction Stop; break }} \
+                 catch {{ Start-Sleep -Milliseconds 300 }} \
+             }}; \
+             Start-Process -FilePath '{}' -ArgumentList '--show'",
+            esc(&temp_path),
+            esc(&exe_path),
+            esc(&exe_path)
+        )
+    };
 
     if Command::new("powershell.exe")
         .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])

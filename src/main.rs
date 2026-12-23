@@ -13,7 +13,8 @@ fn main() -> eframe::Result<()> {
     let ico_bytes = include_bytes!("../assets/time-4-128.ico");
     let (win_icon, tray_icon) = load_icons(ico_bytes);
 
-    let start_hidden = settings::load().start_hidden;
+    let force_show = std::env::args().any(|a| a == "--show");
+    let start_hidden = !force_show && settings::load().start_hidden;
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([680.0, 440.0])

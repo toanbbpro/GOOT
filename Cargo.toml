@@ -1,6 +1,6 @@
 [package]
 name = "goot"
-version = "2.0.4"
+version = "2.0.5"
 edition = "2024"
 description = "GOOT - Get Off On Time (Auto Shutdown PC utility for Windows)"
 authors = ["ToanBB.Pro"]
@@ -23,7 +23,6 @@ getrandom = "0.2"
 ureq = { version = "2.12", features = ["json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rfd = "0.15"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_System_Power",

@@ -179,6 +179,9 @@ pub struct GootApp {
     checking_update: bool,
     update_rx: Option<std::sync::mpsc::Receiver<Option<UpdateInfo>>>,
     manual_update_check: bool,
+    pending_update: Option<UpdateInfo>,
+    updating_rx: Option<std::sync::mpsc::Receiver<bool>>,
+    info_modal: Option<String>,
 
     timer: Arc<Mutex<TimerState>>,
     status_text: String,
@@ -204,8 +207,8 @@ impl GootApp {
         let startup_enabled = settings::is_startup_enabled();
         let now = Local::now();
 
-        let tex_vn = load_texture(&cc.egui_ctx, "flag_vn", include_bytes!("../assets/flag-vn.png"));
-        let tex_us = load_texture(&cc.egui_ctx, "flag_us", include_bytes!("../assets/flag-us.png"));
+        let tex_vn = load_flag_texture(&cc.egui_ctx, "flag_vn", include_bytes!("../assets/flag-vn.png"));
+        let tex_us = load_flag_texture(&cc.egui_ctx, "flag_us", include_bytes!("../assets/flag-us.png"));
         let tex_qr = load_texture(&cc.egui_ctx, "qr", include_bytes!("../assets/qr.jpg"));
 
         let s = i18n::strings(settings.is_english);
@@ -271,7 +274,8 @@ impl GootApp {
 
         spawn_timer_thread(Arc::clone(&timer));
 
-        let pending_start_hide = settings.start_hidden;
+        let force_show = std::env::args().any(|a| a == "--show");
+        let pending_start_hide = !force_show && settings.start_hidden;
 
         let mut app = Self {
             settings,
@@ -292,6 +296,9 @@ impl GootApp {
             checking_update: false,
             update_rx: None,
             manual_update_check: false,
+            pending_update: None,
+            updating_rx: None,
+            info_modal: None,
             timer,
             status_text: s.ready.to_string(),
             status_is_running: false,
@@ -337,6 +344,20 @@ impl GootApp {
     }
 
     fn poll_update_result(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.updating_rx {
+            if let Ok(ok) = rx.try_recv() {
+                self.updating_rx = None;
+                self.pending_update = None;
+                if ok {
+                    self.allow_exit.store(true, Ordering::Relaxed);
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                } else {
+                    let str_tbl = i18n::strings(self.settings.is_english);
+                    self.info_modal = Some(str_tbl.msg_update_fail.to_string());
+                }
+            }
+        }
+
         let Some(rx) = &self.update_rx else { return };
         let Ok(result) = rx.try_recv() else { return };
         self.checking_update = false;
@@ -345,26 +366,10 @@ impl GootApp {
         let str_tbl = i18n::strings(self.settings.is_english);
         match result {
             Some(info) => {
-                let msg = format!("v{}: {}", info.version, str_tbl.msg_update_avail);
-                let yes = rfd::MessageDialog::new()
-                    .set_title("GOOT")
-                    .set_description(&msg)
-                    .set_buttons(rfd::MessageButtons::YesNo)
-                    .show()
-                    == rfd::MessageDialogResult::Yes;
-                if yes {
-                    if self.status_is_running {
-                        show_info("GOOT", str_tbl.msg_update_stop_first);
-                    } else if updater::download_and_apply(&info.download_url) {
-                        self.allow_exit.store(true, Ordering::Relaxed);
-                        ctx.send_viewport_cmd(ViewportCommand::Close);
-                    } else {
-                        show_info("GOOT", str_tbl.msg_update_fail);
-                    }
-                }
+                self.pending_update = Some(info);
             }
             None if self.manual_update_check => {
-                show_info("GOOT", str_tbl.msg_latest);
+                self.info_modal = Some(str_tbl.msg_latest.to_string());
             }
             None => {}
         }
@@ -390,7 +395,7 @@ impl GootApp {
             && self.password_input.is_empty()
             && self.settings.password_hash.is_empty()
         {
-            show_info("GOOT", s.msg_need_pass);
+            self.info_modal = Some(s.msg_need_pass.to_string());
             return;
         }
 
@@ -454,7 +459,7 @@ impl GootApp {
             Tab::Countdown => {
                 let total_secs = self.cd_h * 3600 + self.cd_m * 60 + self.cd_s;
                 if total_secs <= 0 {
-                    show_info("GOOT", s.msg_cd_zero);
+                    self.info_modal = Some(s.msg_cd_zero.to_string());
                     return;
                 }
                 let target = Local::now() + TimeDelta::seconds(i64::from(total_secs));
@@ -487,7 +492,7 @@ impl GootApp {
             }
             Tab::Weekly => {
                 if !self.settings.weekly_days.iter().any(|&d| d) {
-                    show_info("GOOT", s.msg_pick_day);
+                    self.info_modal = Some(s.msg_pick_day.to_string());
                     return;
                 }
                 if let Some(next) = next_weekly_time(
@@ -584,13 +589,13 @@ impl eframe::App for GootApp {
                 ui.add_space(18.0);
 
                 // Mode Nav Items
-                for (tab, label, accent) in [
-                    (Tab::Countdown, s.tab_countdown, Color32::from_rgb(20, 184, 166)),
-                    (Tab::Schedule, s.tab_schedule, Color32::from_rgb(59, 130, 246)),
-                    (Tab::Weekly, s.tab_weekly, Color32::from_rgb(168, 85, 247)),
-                    (Tab::Process, s.tab_process, Color32::from_rgb(245, 158, 11)),
+                for (tab, label) in [
+                    (Tab::Countdown, s.tab_countdown),
+                    (Tab::Schedule, s.tab_schedule),
+                    (Tab::Weekly, s.tab_weekly),
+                    (Tab::Process, s.tab_process),
                 ] {
-                    if sidebar_item(ui, self.tab == tab, label, accent, &theme) {
+                    if sidebar_item(ui, self.tab == tab, label, &theme) {
                         self.try_switch_tab(tab, s.msg_running_tab);
                     }
                     ui.add_space(4.0);
@@ -599,38 +604,40 @@ impl eframe::App for GootApp {
                 ui.add_space(8.0);
                 ui.separator();
                 ui.add_space(8.0);
-                if sidebar_item(ui, self.tab == Tab::About, s.tab_about, Color32::from_rgb(148, 163, 184), &theme) {
+                if sidebar_item(ui, self.tab == Tab::About, s.tab_about, &theme) {
                     self.try_switch_tab(Tab::About, s.msg_running_tab);
                 }
 
-                // Footer: Language + Theme + Live Clock
+                // Footer: Language + Theme (50/50 on one row) + Live Clock
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    let flag = if en { self.tex_us.as_ref() } else { self.tex_vn.as_ref() };
-                    let lang_label = if en { "English" } else { "Tiếng Việt" };
-                    if sidebar_lang_button(ui, flag, lang_label, &theme) {
-                        self.settings.is_english = !self.settings.is_english;
-                        settings::save(&self.settings);
-                        let ns = i18n::strings(self.settings.is_english);
-                        self.mnu_open.set_text(ns.tray_open);
-                        self.mnu_exit.set_text(ns.tray_exit);
-                        self.timer.lock().unwrap().is_english = self.settings.is_english;
-                        if !self.status_is_running {
-                            self.status_text = ns.ready.to_string();
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let btn_w = 73.0;
+                        let flag = if en { self.tex_us.as_ref() } else { self.tex_vn.as_ref() };
+                        let lang_label = if en { "EN" } else { "VN" };
+                        if sidebar_lang_button(ui, btn_w, flag, lang_label, &theme) {
+                            self.settings.is_english = !self.settings.is_english;
+                            settings::save(&self.settings);
+                            let ns = i18n::strings(self.settings.is_english);
+                            self.mnu_open.set_text(ns.tray_open);
+                            self.mnu_exit.set_text(ns.tray_exit);
+                            self.timer.lock().unwrap().is_english = self.settings.is_english;
+                            if !self.status_is_running {
+                                self.status_text = ns.ready.to_string();
+                            }
                         }
-                    }
 
-                    ui.add_space(6.0);
-
-                    let theme_label = if self.settings.dark_mode {
-                        s.theme_dark
-                    } else {
-                        s.theme_light
-                    };
-                    if sidebar_theme_button(ui, self.settings.dark_mode, theme_label, &theme) {
-                        self.settings.dark_mode = !self.settings.dark_mode;
-                        settings::save(&self.settings);
-                        apply_theme_visuals(ctx, self.settings.dark_mode);
-                    }
+                        let theme_label = if self.settings.dark_mode {
+                            s.theme_dark
+                        } else {
+                            s.theme_light
+                        };
+                        if sidebar_theme_button(ui, btn_w, self.settings.dark_mode, theme_label, &theme) {
+                            self.settings.dark_mode = !self.settings.dark_mode;
+                            settings::save(&self.settings);
+                            apply_theme_visuals(ctx, self.settings.dark_mode);
+                        }
+                    });
 
                     ui.add_space(8.0);
                     ui.label(
@@ -951,21 +958,43 @@ impl eframe::App for GootApp {
                                     let link_pad = ((ui.available_width() - 262.0) / 2.0).max(0.0);
                                     ui.horizontal(|ui| {
                                         ui.add_space(link_pad);
-                                        let link_btn = |text: &str| {
-                                            egui::Button::new(
-                                                RichText::new(text).size(11.5).color(theme.text_primary),
+                                        let (web_bg, web_border, web_txt) = if self.settings.dark_mode {
+                                            (
+                                                Color32::from_rgb(19, 78, 74),    // #134E4A soft teal
+                                                Color32::from_rgb(45, 212, 191),  // #2DD4BF pastel teal
+                                                Color32::from_rgb(153, 246, 228), // #99F6E4 mint pastel
                                             )
-                                            .fill(theme.bg_subtle)
-                                            .stroke(egui::Stroke::new(1.0_f32, theme.border_subtle))
-                                            .corner_radius(7.0_f32)
+                                        } else {
+                                            (theme.bg_subtle, theme.border_subtle, theme.text_primary)
                                         };
-                                        if ui.add_sized([126.0, 28.0], link_btn(s.homepage)).clicked() {
+                                        let (auth_bg, auth_border, auth_txt) = if self.settings.dark_mode {
+                                            (
+                                                Color32::from_rgb(49, 46, 129),   // #312E81 soft indigo
+                                                Color32::from_rgb(167, 139, 250), // #A78BFA pastel violet
+                                                Color32::from_rgb(221, 214, 254), // #DDD6FE lavender pastel
+                                            )
+                                        } else {
+                                            (theme.bg_subtle, theme.border_subtle, theme.text_primary)
+                                        };
+                                        let web_btn = egui::Button::new(
+                                            RichText::new(s.homepage).size(11.5).strong().color(web_txt),
+                                        )
+                                        .fill(web_bg)
+                                        .stroke(egui::Stroke::new(1.0_f32, web_border))
+                                        .corner_radius(7.0_f32);
+                                        if ui.add_sized([126.0, 28.0], web_btn).clicked() {
                                             ctx.open_url(egui::OpenUrl::new_tab(
                                                 "https://toanbbpro.github.io/GOOT/",
                                             ));
                                         }
                                         ui.add_space(10.0);
-                                        if ui.add_sized([126.0, 28.0], link_btn(s.author)).clicked() {
+                                        let auth_btn = egui::Button::new(
+                                            RichText::new(s.author).size(11.5).strong().color(auth_txt),
+                                        )
+                                        .fill(auth_bg)
+                                        .stroke(egui::Stroke::new(1.0_f32, auth_border))
+                                        .corner_radius(7.0_f32);
+                                        if ui.add_sized([126.0, 28.0], auth_btn).clicked() {
                                             ctx.open_url(egui::OpenUrl::new_tab(
                                                 "https://www.facebook.com/toanbb.pro/",
                                             ));
@@ -1023,26 +1052,166 @@ impl eframe::App for GootApp {
                     });
             });
 
-        // Password modal
-        if let Some(purpose) = self.pending_auth {
-            let enter_pressed = ctx.input(|i| i.key_pressed(egui::Key::Enter));
-            let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-            egui::Window::new("GOOT")
+        // Dim backdrop when any modal is active
+        let has_modal = self.pending_auth.is_some()
+            || self.pending_update.is_some()
+            || self.info_modal.is_some()
+            || self.show_donate;
+        if has_modal {
+            egui::Area::new(egui::Id::new("modal_backdrop"))
+                .order(egui::Order::Middle)
+                .fixed_pos(egui::pos2(0.0, 0.0))
+                .show(ctx, |ui| {
+                    let screen = ctx.screen_rect();
+                    let resp = ui.allocate_rect(screen, egui::Sense::click());
+                    ui.painter().rect_filled(screen, 0.0_f32, Color32::from_black_alpha(130));
+                    let _ = resp;
+                });
+        }
+
+        let modal_frame = egui::Frame::NONE
+            .fill(theme.bg_card)
+            .stroke(egui::Stroke::new(1.0_f32, theme.border_subtle))
+            .corner_radius(12.0_f32)
+            .inner_margin(egui::Margin::same(20))
+            .shadow(egui::Shadow {
+                offset: [0, 8],
+                blur: 24,
+                spread: 0,
+                color: Color32::from_black_alpha(90),
+            });
+
+        // Update modal
+        if let Some(info) = self.pending_update.clone() {
+            let is_downloading = self.updating_rx.is_some();
+            let enter_pressed = !is_downloading && self.info_modal.is_none()
+                && ctx.input(|i| i.key_pressed(egui::Key::Enter));
+            let esc_pressed = !is_downloading && self.info_modal.is_none()
+                && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+
+            egui::Window::new("update_modal")
+                .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
+                .order(egui::Order::Foreground)
+                .frame(modal_frame)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .fixed_size(Vec2::new(340.0, 0.0))
                 .show(ctx, |ui| {
-                    ui.label(s.msg_enter_pass);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(s.update_title)
+                                .size(16.0)
+                                .strong()
+                                .color(theme.text_primary),
+                        );
+                        ui.add_space(6.0);
+                        egui::Frame::NONE
+                            .fill(Color32::from_rgb(19, 78, 74))
+                            .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(45, 212, 191)))
+                            .corner_radius(6.0_f32)
+                            .inner_margin(egui::Margin::symmetric(7, 2))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(format!("v{}", info.version))
+                                        .size(11.0)
+                                        .strong()
+                                        .color(Color32::from_rgb(153, 246, 228)),
+                                );
+                            });
+                    });
+                    ui.add_space(10.0);
+                    if is_downloading {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.add_space(6.0);
+                            ui.label(RichText::new(s.updating).size(13.0).color(theme.text_muted));
+                        });
+                    } else {
+                        ui.label(
+                            RichText::new(s.msg_update_avail)
+                                .size(13.0)
+                                .color(theme.text_muted),
+                        );
+                        ui.add_space(18.0);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if colored_button(
+                                ui,
+                                s.update_now,
+                                Color32::from_rgb(37, 99, 235),
+                                Vec2::new(124.0, 32.0),
+                            )
+                            .clicked()
+                                || enter_pressed
+                            {
+                                if self.status_is_running {
+                                    self.pending_update = None;
+                                    self.info_modal = Some(s.msg_update_stop_first.to_string());
+                                } else {
+                                    let (tx, rx) = std::sync::mpsc::channel();
+                                    self.updating_rx = Some(rx);
+                                    let url = info.download_url.clone();
+                                    std::thread::spawn(move || {
+                                        let _ = tx.send(updater::download_and_apply(&url));
+                                    });
+                                }
+                            }
+                            ui.add_space(8.0);
+                            let cancel_btn = egui::Button::new(
+                                RichText::new(s.cancel).size(12.5).color(theme.text_primary),
+                            )
+                            .fill(theme.bg_subtle)
+                            .stroke(egui::Stroke::new(1.0_f32, theme.border_subtle))
+                            .corner_radius(8.0_f32);
+                            if ui.add_sized([84.0, 32.0], cancel_btn).clicked() || esc_pressed {
+                                self.pending_update = None;
+                            }
+                        });
+                    }
+                });
+        }
+
+        // Password modal
+        if let Some(purpose) = self.pending_auth {
+            let enter_pressed = self.info_modal.is_none()
+                && ctx.input(|i| i.key_pressed(egui::Key::Enter));
+            let esc_pressed = self.info_modal.is_none()
+                && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            egui::Window::new("auth_modal")
+                .title_bar(false)
+                .collapsible(false)
+                .resizable(false)
+                .order(egui::Order::Foreground)
+                .frame(modal_frame)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .fixed_size(Vec2::new(300.0, 0.0))
+                .show(ctx, |ui| {
+                    ui.label(
+                        RichText::new(s.msg_enter_pass)
+                            .size(14.0)
+                            .strong()
+                            .color(theme.text_primary),
+                    );
+                    ui.add_space(10.0);
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut self.auth_input)
                             .password(true)
-                            .desired_width(220.0),
+                            .desired_width(260.0),
                     );
-                    if !resp.has_focus() {
+                    if self.info_modal.is_none() && !resp.has_focus() {
                         resp.request_focus();
                     }
-                    ui.horizontal(|ui| {
-                        if ui.button(s.ok).clicked() || enter_pressed {
+                    ui.add_space(14.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if colored_button(
+                            ui,
+                            s.ok,
+                            Color32::from_rgb(37, 99, 235),
+                            Vec2::new(88.0, 30.0),
+                        )
+                        .clicked()
+                            || enter_pressed
+                        {
                             if settings::verify_password(&self.auth_input, &self.settings.password_hash) {
                                 self.pending_auth = None;
                                 self.auth_input.clear();
@@ -1055,10 +1224,17 @@ impl eframe::App for GootApp {
                                 }
                             } else {
                                 self.auth_input.clear();
-                                show_info("GOOT", s.msg_wrong_pass);
+                                self.info_modal = Some(s.msg_wrong_pass.to_string());
                             }
                         }
-                        if ui.button(s.cancel).clicked() || esc_pressed {
+                        ui.add_space(8.0);
+                        let cancel_btn = egui::Button::new(
+                            RichText::new(s.cancel).size(12.5).color(theme.text_primary),
+                        )
+                        .fill(theme.bg_subtle)
+                        .stroke(egui::Stroke::new(1.0_f32, theme.border_subtle))
+                        .corner_radius(8.0_f32);
+                        if ui.add_sized([80.0, 30.0], cancel_btn).clicked() || esc_pressed {
                             self.pending_auth = None;
                             self.auth_input.clear();
                         }
@@ -1068,20 +1244,80 @@ impl eframe::App for GootApp {
 
         // Donate modal
         if self.show_donate {
-            egui::Window::new("Donate")
+            let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            egui::Window::new("donate_modal")
+                .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
+                .order(egui::Order::Foreground)
+                .frame(modal_frame)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(ctx, |ui| {
                     ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new(s.donate)
+                                .size(15.0)
+                                .strong()
+                                .color(theme.text_primary),
+                        );
+                        ui.add_space(10.0);
                         if let Some(tex) = &self.tex_qr {
-                            ui.image((tex.id(), Vec2::new(220.0, 220.0)));
+                            ui.image((tex.id(), Vec2::new(210.0, 210.0)));
                         }
-                        ui.add_space(6.0);
-                        ui.label(RichText::new("TP BANK: 03024836402\nContent: Buy coffee").strong());
-                        ui.add_space(6.0);
-                        if ui.button(s.close).clicked() {
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new("TP BANK: 03024836402\nContent: Buy coffee")
+                                .strong()
+                                .color(theme.text_primary),
+                        );
+                        ui.add_space(12.0);
+                        let close_btn = egui::Button::new(
+                            RichText::new(s.close).size(12.5).color(theme.text_primary),
+                        )
+                        .fill(theme.bg_subtle)
+                        .stroke(egui::Stroke::new(1.0_f32, theme.border_subtle))
+                        .corner_radius(8.0_f32);
+                        if ui.add_sized([100.0, 30.0], close_btn).clicked() || esc_pressed {
                             self.show_donate = false;
+                        }
+                    });
+                });
+        }
+
+        // Info / Notice modal (replaces native Win32 MessageBox)
+        if let Some(msg) = self.info_modal.clone() {
+            let dismiss = ctx.input(|i| {
+                i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape)
+            });
+            egui::Window::new("info_modal")
+                .title_bar(false)
+                .collapsible(false)
+                .resizable(false)
+                .order(egui::Order::Tooltip)
+                .frame(modal_frame)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .fixed_size(Vec2::new(320.0, 0.0))
+                .show(ctx, |ui| {
+                    ui.label(
+                        RichText::new(s.notice_title)
+                            .size(15.0)
+                            .strong()
+                            .color(theme.text_primary),
+                    );
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(msg).size(13.0).color(theme.text_muted));
+                    ui.add_space(16.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if colored_button(
+                            ui,
+                            s.ok,
+                            Color32::from_rgb(37, 99, 235),
+                            Vec2::new(88.0, 30.0),
+                        )
+                        .clicked()
+                            || dismiss
+                        {
+                            self.info_modal = None;
                         }
                     });
                 });
@@ -1099,33 +1335,58 @@ impl GootApp {
             && tab != Tab::About
             && (tab as u8) != self.timer.lock().unwrap().mode
         {
-            show_info("GOOT", running_msg);
+            self.info_modal = Some(running_msg.to_string());
         } else {
             self.tab = tab;
         }
     }
 }
 
-fn sidebar_item(ui: &mut egui::Ui, active: bool, label: &str, accent: Color32, theme: &Theme) -> bool {
-    let text = if active {
-        RichText::new(label).size(13.5).strong().color(Color32::WHITE)
-    } else {
-        RichText::new(label).size(13.5).color(theme.sidebar_text)
-    };
-    let btn = egui::Button::new(text)
-        .fill(if active { theme.sidebar_active } else { Color32::TRANSPARENT })
-        .stroke(if active {
+fn sidebar_item(ui: &mut egui::Ui, active: bool, label: &str, theme: &Theme) -> bool {
+    let size = Vec2::new(152.0, 34.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let hovered = response.hovered();
+        let accent = Color32::from_rgb(56, 189, 248); // Unified Sky-400 active border
+        let fill = if active {
+            theme.sidebar_active
+        } else if hovered {
+            Color32::from_rgba_unmultiplied(30, 41, 59, 140)
+        } else {
+            Color32::TRANSPARENT
+        };
+        let stroke = if active {
             egui::Stroke::new(1.0_f32, accent)
         } else {
             egui::Stroke::NONE
-        })
-        .corner_radius(8.0_f32)
-        .min_size(Vec2::new(152.0, 34.0));
-    ui.add(btn).clicked()
+        };
+        let painter = ui.painter();
+        painter.rect(rect, 8.0_f32, fill, stroke, egui::StrokeKind::Inside);
+
+        let text_col = if active {
+            Color32::WHITE
+        } else {
+            theme.sidebar_text
+        };
+        painter.text(
+            egui::pos2(rect.left() + 14.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(13.5),
+            text_col,
+        );
+    }
+    response.clicked()
 }
 
-fn sidebar_theme_button(ui: &mut egui::Ui, dark_mode: bool, label: &str, theme: &Theme) -> bool {
-    let size = Vec2::new(152.0, 28.0);
+fn sidebar_theme_button(
+    ui: &mut egui::Ui,
+    width: f32,
+    dark_mode: bool,
+    label: &str,
+    theme: &Theme,
+) -> bool {
+    let size = Vec2::new(width, 28.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let hovered = response.hovered();
@@ -1144,30 +1405,30 @@ fn sidebar_theme_button(ui: &mut egui::Ui, dark_mode: bool, label: &str, theme: 
             egui::StrokeKind::Inside,
         );
 
-        let icon_center = egui::pos2(rect.left() + 18.0, rect.center().y);
+        let icon_center = egui::pos2(rect.left() + 16.0, rect.center().y);
         if dark_mode {
             // Crisp vector crescent moon (font-independent)
-            painter.circle_filled(icon_center, 5.8, Color32::from_rgb(147, 197, 253));
-            painter.circle_filled(icon_center + Vec2::new(2.8, -1.8), 4.9, bg);
+            painter.circle_filled(icon_center, 5.4, Color32::from_rgb(147, 197, 253));
+            painter.circle_filled(icon_center + Vec2::new(2.6, -1.7), 4.6, bg);
         } else {
             // Crisp vector sun with 8 rays
             let sun_col = Color32::from_rgb(251, 191, 36);
-            painter.circle_filled(icon_center, 3.2, sun_col);
+            painter.circle_filled(icon_center, 3.0, sun_col);
             for i in 0..8 {
                 let angle = (i as f32) * std::f32::consts::FRAC_PI_4;
                 let dir = Vec2::new(angle.cos(), angle.sin());
                 painter.line_segment(
-                    [icon_center + dir * 4.8, icon_center + dir * 6.8],
+                    [icon_center + dir * 4.5, icon_center + dir * 6.4],
                     egui::Stroke::new(1.3_f32, sun_col),
                 );
             }
         }
 
         painter.text(
-            egui::pos2(rect.left() + 34.0, rect.center().y),
+            egui::pos2(rect.left() + 29.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             label,
-            egui::FontId::proportional(12.0),
+            egui::FontId::proportional(11.5),
             theme.sidebar_text,
         );
     }
@@ -1176,11 +1437,12 @@ fn sidebar_theme_button(ui: &mut egui::Ui, dark_mode: bool, label: &str, theme: 
 
 fn sidebar_lang_button(
     ui: &mut egui::Ui,
+    width: f32,
     flag: Option<&TextureHandle>,
     label: &str,
     theme: &Theme,
 ) -> bool {
-    let size = Vec2::new(152.0, 28.0);
+    let size = Vec2::new(width, 28.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let hovered = response.hovered();
@@ -1199,9 +1461,9 @@ fn sidebar_lang_button(
         );
 
         if let Some(tex) = flag {
-            let flag_size = Vec2::new(26.0, 17.0);
+            let flag_size = Vec2::new(22.0, 15.0);
             let flag_rect = egui::Rect::from_center_size(
-                egui::pos2(rect.left() + 21.0, rect.center().y),
+                egui::pos2(rect.left() + 20.0, rect.center().y),
                 flag_size,
             );
             painter.image(
@@ -1210,19 +1472,13 @@ fn sidebar_lang_button(
                 egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                 Color32::WHITE,
             );
-            painter.rect_stroke(
-                flag_rect,
-                2.0_f32,
-                egui::Stroke::new(0.8_f32, theme.border_subtle),
-                egui::StrokeKind::Outside,
-            );
         }
 
         painter.text(
-            egui::pos2(rect.left() + 42.0, rect.center().y),
+            egui::pos2(rect.left() + 38.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             label,
-            egui::FontId::proportional(12.0),
+            egui::FontId::proportional(11.5),
             theme.sidebar_text,
         );
     }
@@ -1460,12 +1716,26 @@ fn restore_window(ctx: &egui::Context) {
     ctx.request_repaint();
 }
 
-fn show_info(title: &str, msg: &str) {
-    rfd::MessageDialog::new()
-        .set_title(title)
-        .set_description(msg)
-        .set_buttons(rfd::MessageButtons::Ok)
-        .show();
+fn load_flag_texture(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<TextureHandle> {
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (w, h, 0u32, 0u32);
+    for (x, y, px) in img.enumerate_pixels() {
+        if px.0[3] > 10 {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+    }
+    let cropped = if max_x >= min_x && max_y >= min_y {
+        image::imageops::crop_imm(&img, min_x, min_y, max_x - min_x + 1, max_y - min_y + 1).to_image()
+    } else {
+        img
+    };
+    let size = [cropped.width() as usize, cropped.height() as usize];
+    let color_image = egui::ColorImage::from_rgba_unmultiplied(size, cropped.as_raw());
+    Some(ctx.load_texture(name, color_image, egui::TextureOptions::LINEAR))
 }
 
 fn load_texture(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<TextureHandle> {
