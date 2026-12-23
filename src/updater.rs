@@ -105,9 +105,10 @@ pub fn download_and_apply(download_url: &str) -> bool {
     let script = if is_msi {
         format!(
             "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
-             $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i','{}','/passive' -Wait -PassThru; \
+             $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i','\"{}\"','/passive' -Wait -PassThru; \
              Remove-Item -Force '{}' -ErrorAction SilentlyContinue; \
              if ($p -and ($p.ExitCode -eq 0 -or $p.ExitCode -eq 3010)) {{ \
+                 Start-Sleep -Milliseconds 500; \
                  Start-Process -FilePath '{}' -ArgumentList '--show' \
              }}",
             esc(&temp_path),

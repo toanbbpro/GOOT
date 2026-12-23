@@ -1,6 +1,6 @@
 [package]
 name = "goot"
-version = "2.0.5"
+version = "2.0.6"
 edition = "2024"
 description = "GOOT - Get Off On Time (Auto Shutdown PC utility for Windows)"
 authors = ["ToanBB.Pro"]
